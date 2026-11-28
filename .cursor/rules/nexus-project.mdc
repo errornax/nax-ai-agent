@@ -1,3 +1,9 @@
+---
+description: NEXUS AI CORPORATION — safety boundaries, database rules and conventions
+globs: ["**/*"]
+alwaysApply: true
+---
+
 # NEXUS AI CORPORATION — project rules
 
 These rules apply to the whole workspace. They encode the safety boundaries that this project is
