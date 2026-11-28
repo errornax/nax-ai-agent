@@ -1,0 +1,33 @@
+# Normalise line endings.
+#
+# The project is edited on Windows by both Claude Code and Cursor. Without
+# this, every file shows as modified when the working tree's line endings
+# differ from the index, and a shared workspace produces constant phantom
+# diffs.
+#
+# `text=auto` lets Git detect the line endings on checkout and normalise to
+# LF in the repository. The migration SQL files are marked explicitly
+# because their content is compared byte-for-byte by Prisma.
+* text=auto
+
+*.ts    text
+*.tsx   text
+*.js    text
+*.mjs   text
+*.json  text
+*.md    text
+*.mdc   text
+*.css   text
+*.prisma text
+*.sql   text
+
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.woff  binary
+*.woff2 binary
+*.dll   binary
+*.node  binary
+*.wasm  binary

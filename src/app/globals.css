@@ -1,0 +1,305 @@
+@import "tailwindcss";
+
+/* ==========================================================================
+   NEXUS AI CORPORATION — DESIGN TOKENS
+   Single source of truth for colour, spacing, radius, elevation and motion.
+   Both themes are defined here; components never hard-code a colour value.
+   ========================================================================== */
+
+@theme {
+  --font-sans: "Inter var", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+    Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+    monospace;
+
+  --radius-panel: 14px;
+  --radius-control: 10px;
+  --radius-pill: 999px;
+
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --duration-slow: 320ms;
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out-quad: cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+/* --------------------------------------------------------------------------
+   Dark theme (default)
+   -------------------------------------------------------------------------- */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --nx-bg: #0a0c10;
+  --nx-bg-subtle: #0d1015;
+  --nx-surface: #11141a;
+  --nx-surface-elevated: #171b23;
+  --nx-surface-overlay: #1c212b;
+  --nx-surface-inset: #080a0e;
+
+  /* Borders */
+  --nx-border: #232833;
+  --nx-border-strong: #2f3542;
+  --nx-border-subtle: #1a1e26;
+
+  /* Accent */
+  --nx-accent: #4f7df3;
+  --nx-accent-hover: #6b91f6;
+  --nx-accent-active: #3d68db;
+  --nx-accent-fg: #ffffff;
+  --nx-accent-muted: rgba(79, 125, 243, 0.14);
+  --nx-accent-border: rgba(79, 125, 243, 0.38);
+
+  /* Status */
+  --nx-success: #35a873;
+  --nx-success-muted: rgba(53, 168, 115, 0.14);
+  --nx-success-border: rgba(53, 168, 115, 0.36);
+
+  --nx-warning: #d9a441;
+  --nx-warning-muted: rgba(217, 164, 65, 0.14);
+  --nx-warning-border: rgba(217, 164, 65, 0.36);
+
+  --nx-error: #e05c5c;
+  --nx-error-muted: rgba(224, 92, 92, 0.14);
+  --nx-error-border: rgba(224, 92, 92, 0.36);
+
+  --nx-info: #58a6c7;
+  --nx-info-muted: rgba(88, 166, 199, 0.14);
+  --nx-info-border: rgba(88, 166, 199, 0.36);
+
+  /* Text */
+  --nx-text: #e9ecf1;
+  --nx-text-secondary: #b6becb;
+  --nx-text-muted: #838d9d;
+  --nx-text-subtle: #5d6675;
+  --nx-text-inverted: #0a0c10;
+
+  /* Elevation */
+  --nx-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --nx-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.36);
+  --nx-shadow-lg: 0 18px 44px rgba(0, 0, 0, 0.48);
+  --nx-ring: rgba(79, 125, 243, 0.5);
+
+  /* Overlays */
+  --nx-overlay: rgba(4, 6, 10, 0.68);
+  --nx-scrollbar: #2a303c;
+
+  /* Data visualisation palette (dark) */
+  --nx-chart-1: #4f7df3;
+  --nx-chart-2: #35a873;
+  --nx-chart-3: #d9a441;
+  --nx-chart-4: #b57ce0;
+  --nx-chart-5: #e05c5c;
+  --nx-chart-6: #58a6c7;
+  --nx-chart-grid: #1e232d;
+}
+
+/* --------------------------------------------------------------------------
+   Light theme
+   -------------------------------------------------------------------------- */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --nx-bg: #f6f7f9;
+  --nx-bg-subtle: #eff1f4;
+  --nx-surface: #ffffff;
+  --nx-surface-elevated: #ffffff;
+  --nx-surface-overlay: #ffffff;
+  --nx-surface-inset: #f2f4f7;
+
+  --nx-border: #e2e5ea;
+  --nx-border-strong: #cfd4dd;
+  --nx-border-subtle: #edf0f3;
+
+  --nx-accent: #2f5fe0;
+  --nx-accent-hover: #244fc9;
+  --nx-accent-active: #1d43ab;
+  --nx-accent-fg: #ffffff;
+  --nx-accent-muted: rgba(47, 95, 224, 0.09);
+  --nx-accent-border: rgba(47, 95, 224, 0.3);
+
+  --nx-success: #1f8a5a;
+  --nx-success-muted: rgba(31, 138, 90, 0.1);
+  --nx-success-border: rgba(31, 138, 90, 0.28);
+
+  --nx-warning: #a97415;
+  --nx-warning-muted: rgba(169, 116, 21, 0.1);
+  --nx-warning-border: rgba(169, 116, 21, 0.28);
+
+  --nx-error: #c93b3b;
+  --nx-error-muted: rgba(201, 59, 59, 0.09);
+  --nx-error-border: rgba(201, 59, 59, 0.28);
+
+  --nx-info: #2f7d9e;
+  --nx-info-muted: rgba(47, 125, 158, 0.09);
+  --nx-info-border: rgba(47, 125, 158, 0.28);
+
+  --nx-text: #12161f;
+  --nx-text-secondary: #414a59;
+  --nx-text-muted: #667081;
+  --nx-text-subtle: #8b93a1;
+  --nx-text-inverted: #ffffff;
+
+  --nx-shadow-sm: 0 1px 2px rgba(16, 22, 34, 0.06);
+  --nx-shadow-md: 0 4px 14px rgba(16, 22, 34, 0.08);
+  --nx-shadow-lg: 0 20px 48px rgba(16, 22, 34, 0.14);
+  --nx-ring: rgba(47, 95, 224, 0.4);
+
+  --nx-overlay: rgba(24, 28, 38, 0.42);
+  --nx-scrollbar: #c8cdd6;
+
+  --nx-chart-1: #2f5fe0;
+  --nx-chart-2: #1f8a5a;
+  --nx-chart-3: #a97415;
+  --nx-chart-4: #7c3fbf;
+  --nx-chart-5: #c93b3b;
+  --nx-chart-6: #2f7d9e;
+  --nx-chart-grid: #e8eaee;
+}
+
+/* --------------------------------------------------------------------------
+   Base
+   -------------------------------------------------------------------------- */
+* {
+  border-color: var(--nx-border);
+}
+
+html {
+  background: var(--nx-bg);
+}
+
+body {
+  background: var(--nx-bg);
+  color: var(--nx-text);
+  font-family: var(--font-sans);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Logical property helpers so RTL works without reversing rules. */
+.ms-auto {
+  margin-inline-start: auto;
+}
+.me-auto {
+  margin-inline-end: auto;
+}
+
+::selection {
+  background: var(--nx-accent-muted);
+  color: var(--nx-text);
+}
+
+:focus-visible {
+  outline: 2px solid var(--nx-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--nx-scrollbar) transparent;
+}
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--nx-scrollbar);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--nx-border-strong);
+  background-clip: content-box;
+}
+
+/* --------------------------------------------------------------------------
+   Utilities
+   -------------------------------------------------------------------------- */
+@utility nx-panel {
+  background: var(--nx-surface);
+  border: 1px solid var(--nx-border);
+  border-radius: var(--radius-panel);
+}
+
+@utility nx-panel-elevated {
+  background: var(--nx-surface-elevated);
+  border: 1px solid var(--nx-border);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--nx-shadow-md);
+}
+
+@utility nx-eyebrow {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--nx-text-muted);
+}
+
+@utility nx-focus-ring {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--nx-ring);
+}
+
+/* --------------------------------------------------------------------------
+   Reduced motion — honour the OS preference across the whole app
+   -------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Also honour a manual opt-out toggled from the settings panel. */
+[data-reduce-motion="true"] *,
+[data-reduce-motion="true"] *::before,
+[data-reduce-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+/* --------------------------------------------------------------------------
+   Skeleton shimmer
+   -------------------------------------------------------------------------- */
+@keyframes nx-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.nx-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--nx-surface-inset) 25%,
+    var(--nx-surface-elevated) 37%,
+    var(--nx-surface-inset) 63%
+  );
+  background-size: 200% 100%;
+  animation: nx-shimmer 1.6s ease-in-out infinite;
+}
+
+/* --------------------------------------------------------------------------
+   Print
+   -------------------------------------------------------------------------- */
+@media print {
+  .nx-no-print {
+    display: none !important;
+  }
+}

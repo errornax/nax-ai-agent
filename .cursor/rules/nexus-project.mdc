@@ -1,0 +1,141 @@
+# NEXUS AI CORPORATION — project rules
+
+These rules apply to the whole workspace. They encode the safety boundaries that this project is
+built around. **They are not style preferences — several of them exist because the application
+handles money, supplier purchases and customer deliveries.**
+
+Read `CURSOR_HANDOFF.md` before making a change. It explains the architecture, the conventions and
+the current state of the work.
+
+---
+
+## Non-negotiable safety rules
+
+### 1. Paper / demo mode stays the default
+
+The application ships with a deterministic local reasoner rather than a connected AI model. It is
+labelled DEMO MODE in the interface and must stay that way until real credentials exist.
+
+- Do not hard-code a model key, an API endpoint or a credential.
+- Do not remove the DEMO MODE label, or the code path that surfaces it.
+- Model keys are written through a write-only settings endpoint that stores only a suffix. Keep
+  it that way.
+
+### 2. Manual approval before any real purchase
+
+- No agent may authorise a purchase. `prepare_purchase` and `prepare_delivery` are
+  `HUMAN_ONLY_TASK_KINDS` — the task queue refuses to assign them to an agent.
+- The supplier gateway is dry-run only. A purchase is only ever *prepared*; a human with the
+  `purchases.approve` permission performs it.
+- Do not add an "auto-approve" path, a retry loop on an unknown purchase outcome, or any code that
+  treats an agent's recommendation as an authorisation.
+
+### 3. Manual approval before any product delivery
+
+- The delivery gate requires all of: payment approved, purchase confirmed, a code retrieved,
+  quality inspection passed, and delivery authorised by a named human.
+- Do not weaken `checkDeliveryConditions` or `GATE_REQUIRED_FROM`.
+- A quality inspection that fails must block the delivery. Do not add a bypass.
+
+### 4. No fabricated payment confirmations
+
+- A screenshot, a customer message, an invoice image or an email is **never** proof of payment.
+  The verification rules reject all of these explicitly — keep those rejections.
+- Only `PAYMENT_VERIFIED` (and then `ADMIN_APPROVED`) counts as revenue.
+- Never create a `Payment` row to make a workflow succeed. If an order has no payment record, the
+  approval fails; that is correct behaviour.
+- Never invent an activation code. The code must come from the recorded purchase result.
+- Never fabricate a financial figure. The finance reports must be computed from stored records.
+
+### 5. No real banking automation, no credential scraping
+
+- Do not implement bank scraping, browser automation against a bank's site, or any bypass of a
+  bank's authentication or anti-automation controls.
+- The reconciliation engine reads an **uploaded statement file** and proposes matches. It never
+  logs in to anything.
+- Where a match is ambiguous, surface the ambiguity. Do not guess, and do not auto-apply.
+
+### 6. No destructive database operations without explicit approval
+
+Ask the user before running any of these, and never as part of an automated script:
+
+- `prisma migrate reset`
+- `prisma db push --force` / `prisma db push --accept-data-loss`
+- `prisma migrate dev` when it reports "we need to reset the database"
+- any `DROP`, `DELETE` without a `WHERE` clause, or any `TRUNCATE`
+- deleting or overwriting `prisma/dev.db`
+- `npm run db:reset`
+
+The project has **no** production data — `prisma/dev.db` is a local development database — but it
+still holds real seeded records that the audit baseline depends on. Do not reset it casually.
+
+### 7. No production deployment without approval
+
+- Do not deploy, publish, or push to a remote without the user's explicit go-ahead.
+- Do not add deployment automation, CI/CD pipelines that deploy, or hosting configuration.
+- Adding a CI workflow that only *runs tests* is fine. One that deploys is not.
+
+---
+
+## Secrets
+
+- `.env` is never committed. `.env.example` is the template and holds no real values.
+- `.admin-credentials.txt` is never committed. It holds the live administrator password.
+- Never print a secret, password, token or API key into a commit message, a source file, a log, a
+  test fixture, or a report. The structured logger already redacts credentials — keep that
+  behaviour.
+- Test credentials live in `scripts/test-fixtures.ts` and are for the **isolated test database
+  only**.
+- If a secret is ever pasted into a file by mistake, remove it from the file *and* tell the user it
+  needs rotating. Do not quietly edit it and move on.
+
+---
+
+## The database
+
+- **Provider: SQLite.** Do not change it. The schema, the migrations and the seeds all assume it.
+- The Prisma client is generated into `src/generated/prisma`, not `node_modules`. Import it from
+  `@/generated/prisma` (application code) or `../src/generated/prisma` (scripts).
+  **Never import from `@prisma/client`** — the copy in `node_modules` is a stale Postgres client
+  that rejects `file:` URLs. This was defect D-07.
+- Migrations live in `prisma/migrations` and are applied with `prisma migrate deploy`. Never use
+  `db push` for a schema change that needs to be recorded.
+- A schema change needs: the schema edit, a migration, and a test that proves existing rows are
+  preserved.
+
+---
+
+## Testing
+
+- `npm test` runs everything. The integration tests build an **isolated** SQLite database from the
+  migrations in `scripts/vitest-global-setup.ts`; the development database is never touched.
+- A bug fix needs a test that fails before the fix and passes after it.
+- Financial behaviour needs an assertion with hand-computed numbers, not just a snapshot.
+- `npm run typecheck` must be clean. `npm run build` must succeed.
+- `npm run lint` currently **fails** — ESLint is not installed. That is defect D-05, still open.
+  Do not claim linting passes.
+
+---
+
+## Conventions
+
+- TypeScript strict. No `any` in application code.
+- Server-only modules stay server-only. `src/modules/auth/cookie-names.ts` exists so a client
+  component can share a constant without pulling in `next/headers`.
+- Business rules live in `src/lib/workflow/` as pure functions with their own tests, separate
+  from the services that persist them.
+- Services in `src/lib/services/` do the persistence and the auditing. A state change goes through
+  `transitionOrder` and is audited with `writeAuditLog`.
+- Zod validates every API request body.
+- UI is Tailwind 4 with CSS-first `@theme` tokens. Both dark and light must work, and both Arabic
+  RTL and English LTR must be checked before calling a UI change done.
+
+---
+
+## What not to do without asking
+
+- Changing the database provider.
+- Adding a live AI, payment, supplier or email integration.
+- Deleting a file or a module.
+- Rewriting working code that is not part of the requested change.
+- Moving or renaming the project directory.

@@ -1,0 +1,973 @@
+// NEXUS AI CORPORATION — data model
+//
+// Design notes:
+// - The SQLite connector does not support native enums. All state fields are
+//   stored as String and constrained by the transition tables + Zod schemas in
+//   src/lib/workflow/*. This keeps the database portable to Postgres later.
+// - Every business mutation must be written to AuditLog (rule 14).
+// - ActivationCode rows are only created by a real supplier retrieval action
+//   (rule 10) — never seeded with invented values.
+
+generator client {
+  provider = "prisma-client-js"
+  // Generated into the project rather than node_modules so that the client
+  // can be regenerated without needing write access to a package directory.
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Access control
+// ---------------------------------------------------------------------------
+
+model Role {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  // Comma-separated permissions, e.g. "order.approve,purchase.execute".
+  permissions String   @default("")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  users User[]
+
+  @@index([name])
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  name         String
+  passwordHash String
+  roleId       String
+  employeeId   String?   @unique
+  active       Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  role     Role      @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  employee Employee? @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  sessions Session[]
+
+  @@index([roleId])
+  @@index([employeeId])
+  @@index([active])
+}
+
+// ---------------------------------------------------------------------------
+// System configuration
+// ---------------------------------------------------------------------------
+
+model SystemSetting {
+  key         String   @id
+  value       String
+  // Free-form category, e.g. "payment", "supplier", "ui".
+  category    String   @default("general")
+  description String?
+  updatedAt   DateTime @updatedAt
+
+  @@index([category])
+}
+
+// ---------------------------------------------------------------------------
+// Authentication
+// ---------------------------------------------------------------------------
+
+/// One row per login attempt, successful or not. Used for lockout accounting
+/// and for the security audit trail.
+model LoginAttempt {
+  id            String   @id @default(cuid())
+  email         String
+  ipAddress     String
+  success       Boolean  @default(false)
+  failureReason String?
+  userAgent     String?
+  createdAt     DateTime @default(now())
+
+  @@index([email, createdAt])
+  @@index([ipAddress, createdAt])
+  @@index([createdAt])
+}
+
+/// Issued sessions, keyed by the session id embedded in the session token.
+/// Used to revoke a session before its token expiry.
+model Session {
+  id           String   @id
+  userId       String
+  ipAddress    String?
+  userAgent    String?
+  createdAt    DateTime @default(now())
+  lastActiveAt DateTime @default(now())
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  revokedReason String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// ---------------------------------------------------------------------------
+// People and AI employees
+// ---------------------------------------------------------------------------
+
+model Employee {
+  id          String   @id @default(cuid())
+  name        String
+  role        String // enum EmployeeRole
+  title       String
+  // Appearance for the 3D avatar, stored as JSON so it can evolve without a
+  // schema migration.
+  avatar      String   @default("{}")
+  // Machine status of the AI agent itself.
+  agentStatus String   @default("offline") // enum AgentStatus
+  // Free-form current activity, mirrored to the 3D office HUD.
+  currentTask String?
+  lastSeenAt  DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tasks        Task[]        @relation("TaskAssignee")
+  messagesSent AgentMessage[] @relation("MessageSender")
+  messagesReceived AgentMessage[] @relation("MessageRecipient")
+  approvals    Approval[]    @relation("ApprovalActor")
+  auditLogs    AuditLog[]    @relation("AuditActor")
+  workstations Workstation[]
+  user         User?
+  authorizedPurchases Purchase[] @relation("PurchaseAuthorizer")
+  purchaseRequestsRequested PurchaseRequest[] @relation("PurchaseRequester")
+  purchaseRequestsDecided   PurchaseRequest[] @relation("PurchaseRequestDecider")
+  supplierSnapshots SupplierSnapshot[] @relation("SnapshotChecker")
+  priceChangeReviews PriceChange[] @relation("PriceReviewer")
+  qualityInspections QualityInspection[] @relation("QualityInspector")
+  deliveriesAuthorized Delivery[] @relation("DeliveryAuthorizer")
+  emailDispatches EmailDispatch[] @relation("EmailSender")
+  transactionReviews BankTransaction[] @relation("TransactionReviewer")
+  statementImports ImportBatch[] @relation("BatchImporter")
+
+  @@index([role])
+}
+
+model Workstation {
+  id        String @id @default(cuid())
+  label     String
+  employeeId String? @unique
+  // 3D placement in the virtual office (units are metres).
+  x         Float
+  z         Float
+  rotationY Float  @default(0)
+
+  employee Employee? @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+
+  @@index([employeeId])
+}
+
+// ---------------------------------------------------------------------------
+// AI agent work
+// ---------------------------------------------------------------------------
+
+model Task {
+  id          String   @id @default(cuid())
+  title       String
+  description String?
+  status      String   @default("pending") // enum TaskStatus
+  priority    String   @default("normal") // normal | high | urgent
+  // The kind of work this task is. The orchestrator routes on this field,
+  // so it must be persisted rather than inferred from the title.
+  // Nullable: a task created before this field existed has no kind.
+  kind        String?  // enum TaskKind
+  employeeId  String?
+  orderId     String?
+  startedAt   DateTime?
+  completedAt DateTime?
+  result      String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  employee Employee? @relation("TaskAssignee", fields: [employeeId], references: [id], onDelete: SetNull)
+  order    Order?    @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([employeeId])
+  @@index([orderId])
+  @@index([kind])
+}
+
+model AgentMessage {
+  id         String   @id @default(cuid())
+  senderId   String
+  recipientId String?
+  // "broadcast" targets every other employee.
+  recipientKind String @default("direct") // direct | broadcast
+  body       String
+  kind       String   @default("note") // enum MessageKind
+  orderId    String?
+  readAt     DateTime?
+  createdAt  DateTime @default(now())
+
+  sender    Employee  @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  recipient Employee? @relation("MessageRecipient", fields: [recipientId], references: [id], onDelete: SetNull)
+  order     Order?    @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([senderId])
+  @@index([recipientId])
+  @@index([orderId])
+}
+
+// ---------------------------------------------------------------------------
+// Customers and orders
+// ---------------------------------------------------------------------------
+
+model Customer {
+  id        String   @id @default(cuid())
+  name      String
+  email     String   @unique
+  phone     String?
+  locale    String   @default("ar")
+  /// "active" | "blocked" | "lead"
+  status    String   @default("active")
+  /// Free-form notes kept by customer operations.
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  orders Order[]
+
+  @@index([email])
+  @@index([status])
+}
+
+model Order {
+  id          String   @id @default(cuid())
+  reference   String   @unique
+  customerId  String
+  status      String   @default("NEW_ORDER") // enum OrderStatus
+  currency    String   @default("SAR")
+  totalAmount Float
+  notes       String?
+  /// Notes visible only to staff, never shown to the customer.
+  internalNotes String?
+  /// The amount we expect to receive, recorded at order time. Used to detect
+  /// a mismatch against what actually arrived.
+  expectedAmount Float?
+  /// Whether this order has already been accounted for in the ledger.
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  customer Customer      @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  items    OrderItem[]
+  payments Payment[]
+  approvals Approval[]
+  verifications ProductVerification[]
+  purchase Purchase?
+  purchaseRequests PurchaseRequest[]
+  priceChanges PriceChange[]
+  codes    ActivationCode[]
+  inspections QualityInspection[]
+  deliveries Delivery[]
+  emails   EmailDispatch[]
+  ledger   LedgerEntry[]
+  fees     Fee[]
+  receipts PaymentReceipt[]
+  bankTransactions BankTransaction[]
+  tasks    Task[]
+  messages AgentMessage[]
+  auditLogs AuditLog[]
+  notifications Notification[]
+  storefrontItems StorefrontOrderItem[]
+  tracking OrderTracking?
+
+  @@index([status])
+  @@index([customerId])
+}
+
+model OrderItem {
+  id        String @id @default(cuid())
+  orderId   String
+  productId String
+  name      String
+  unitPrice Float
+  quantity  Int    @default(1)
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+}
+
+/// Links a storefront line item back to the product it was purchased from.
+model StorefrontOrderItem {
+  id                String @id @default(cuid())
+  orderId           String
+  storefrontItemId  String
+  productId         String
+  title             String
+  quantity          Int
+  unitPrice         Float
+  totalPrice        Float
+  deliveryInstructions String?
+
+  order          Order             @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  storefrontItem StorefrontProduct @relation(fields: [storefrontItemId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+}
+
+// ---------------------------------------------------------------------------
+// Catalogue and suppliers
+// ---------------------------------------------------------------------------
+
+model Supplier {
+  id        String   @id @default(cuid())
+  name      String
+  // Base URL of the supplier storefront.
+  baseUrl   String
+  contactEmail String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  products Product[]
+  purchases Purchase[]
+  verifications ProductVerification[]
+  snapshots SupplierSnapshot[]
+  purchaseRequests PurchaseRequest[]
+  priceChanges PriceChange[]
+
+  @@index([baseUrl])
+}
+
+model Product {
+  id          String   @id @default(cuid())
+  supplierId  String
+  name        String
+  sku         String
+  category    String?
+  description String?
+  unitPrice   Float
+  currency    String   @default("SAR")
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  orderItems OrderItem[]
+  activationCodes ActivationCode[]
+  storefront StorefrontProduct[]
+  purchases Purchase[]
+  priceChanges PriceChange[]
+
+  @@unique([supplierId, sku])
+  @@index([sku])
+  @@index([category])
+}
+
+// ---------------------------------------------------------------------------
+// Storefront
+// ---------------------------------------------------------------------------
+
+/// The customer-facing projection of a supplier product.
+///
+/// This is a separate table from `Product` so that customer-visible fields
+/// (image, selling price, delivery instructions, stock status) can be curated
+/// independently of the supplier record, and so that `Product.unitPrice`
+/// (the supplier cost) is never exposed through any storefront query.
+model StorefrontProduct {
+  id                   String   @id @default(cuid())
+  productId            String
+  slug                 String   @unique
+  title                String
+  shortDescription     String?
+  description          String?
+  imageUrl             String?
+  category             String
+  /// Price shown to customers, in SAR.
+  sellingPrice         Float
+  currency             String   @default("SAR")
+  /// "instant" | "manual" | "scheduled"
+  productType          String   @default("instant")
+  /// Whether stock is currently available. Never auto-derived from the
+  /// supplier — it reflects what the operator has confirmed.
+  inStock              Boolean  @default(true)
+  /// Instructions shown to the customer after purchase.
+  deliveryInstructions String?
+  /// The supplier's own reference number, shown to the customer so they can
+  /// identify the item. Never the supplier cost.
+  supplierReference    String?
+  active               Boolean  @default(true)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  cartItems CartItem[]
+  orderItems StorefrontOrderItem[]
+
+  @@index([category])
+  @@index([active])
+}
+
+/// A customer shopping cart. Carts are keyed by an opaque token stored in a
+/// cookie, so a customer never needs an account to shop.
+model Cart {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  items CartItem[]
+}
+
+model CartItem {
+  id              String @id @default(cuid())
+  cartId          String
+  storefrontItemId String
+  quantity        Int    @default(1)
+
+  cart           Cart              @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  storefrontItem StorefrontProduct @relation(fields: [storefrontItemId], references: [id], onDelete: Cascade)
+
+  @@unique([cartId, storefrontItemId])
+  @@index([cartId])
+}
+
+/// A public order-tracking lookup, keyed by a reference the customer holds.
+model OrderTracking {
+  id         String   @id @default(cuid())
+  orderId    String   @unique
+  /// Short code the customer uses to look up their order without an account.
+  accessCode String   @unique
+  createdAt  DateTime @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
+
+// ---------------------------------------------------------------------------
+// Payment
+// ---------------------------------------------------------------------------
+
+model Payment {
+  id          String   @id @default(cuid())
+  orderId     String
+  // Payment gateway identifier: "urpay" | "al_rajhi".
+  provider    String
+  amount      Float
+  currency    String   @default("SAR")
+  status      String   @default("initiated") // enum PaymentStatus
+  // Reference returned by the gateway, once a real transaction exists.
+  gatewayReference String?
+  // How the verification was performed, for audit.
+  verificationMethod String? // enum VerificationMethod
+  verifiedAt  DateTime?
+  failureReason String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  /// The customer's own transfer reference — the key the bank statement is
+  /// matched against. Not proof of payment on its own.
+  transferReference String?
+  /// The date and time the customer says they transferred.
+  transferDate     DateTime?
+  /// Set when the customer reports a transfer (the TRANSFER_REPORTED state).
+  reportedAt       DateTime?
+  /// The receipt image, if the customer uploaded one. Supporting evidence
+  /// only — never sufficient to verify a payment by itself.
+  receipts PaymentReceipt[]
+  /// Bank statement rows matched against this payment.
+  matchedTransactions BankTransaction[]
+
+  @@index([orderId])
+  @@index([status])
+  @@index([transferReference])
+}
+
+// ---------------------------------------------------------------------------
+// Approvals (administrator authorisation gates)
+// ---------------------------------------------------------------------------
+
+model Approval {
+  id        String   @id @default(cuid())
+  orderId   String
+  // Which gate this approval belongs to.
+  stage     String   // enum ApprovalStage
+  status    String   @default("pending") // enum ApprovalStatus
+  // The administrator who granted or rejected it.
+  actorId   String?
+  decisionNote String?
+  decidedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  order  Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  actor  Employee? @relation("ApprovalActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([stage])
+  @@index([status])
+}
+
+// ---------------------------------------------------------------------------
+// Procurement
+// ---------------------------------------------------------------------------
+
+model ProductVerification {
+  id         String   @id @default(cuid())
+  orderId    String
+  supplierId String
+  status     String   @default("pending") // enum VerificationStatus
+  // URL of the supplier product page that was actually checked.
+  sourceUrl  String?
+  notes      String?
+  checkedAt  DateTime?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  order    Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+}
+
+model Purchase {
+  id          String   @id @default(cuid())
+  orderId     String   @unique
+  supplierId  String
+  status      String   @default("prepared") // enum PurchaseStatus
+  amount      Float
+  currency    String   @default("SAR")
+  // Only set once a real purchase has been executed.
+  externalReference String?
+  preparedAt  DateTime @default(now())
+  authorizedAt DateTime?
+  executedAt  DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  order    Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+
+  // The supplier product and quantity being bought.
+  productId  String?
+  quantity   Int      @default(1)
+  // The unit price agreed at the time of the request. Compared against the
+  // live supplier price before execution to detect a price change.
+  unitPrice  Float?
+  // The unit cost the supplier confirmed, before any fee or shipping.
+  unitCost   Float?
+  // Expected profit = customer price - supplier cost. Stored so a margin
+  // change can be reviewed after a price movement.
+  expectedProfit Float?
+  // JSON evidence: who checked what, where, and when.
+  evidence   String   @default("{}")
+  // The administrator authorisation that permitted execution.
+  authorizedById String?
+
+  product   Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  approver  Employee? @relation("PurchaseAuthorizer", fields: [authorizedById], references: [id], onDelete: SetNull)
+  request   PurchaseRequest?
+
+  @@index([supplierId])
+  @@index([status])
+  @@index([productId])
+}
+/// A purchase request raised by purchasing, awaiting administrator approval.
+///
+/// A request is never executed directly — it must be approved first, and the
+/// approval is recorded with its own actor and timestamp.
+model PurchaseRequest {
+  id          String   @id @default(cuid())
+  orderId     String
+  purchaseId  String   @unique
+  supplierId  String
+  productId   String?
+  quantity    Int      @default(1)
+  // Supplier unit cost at the time the request was raised.
+  unitCost    Float
+  currency    String   @default("SAR")
+  totalCost   Float
+  // What the customer paid, used to compute the margin.
+  revenueAmount Float
+  expectedProfit Float
+  // The margin as a percentage of revenue.
+  marginPercent  Float?
+  status      String   @default("pending") // enum PurchaseRequestStatus
+  // Why the purchase is needed.
+  rationale  String?
+  // JSON: how the supplier product and price were confirmed.
+  evidence   String   @default("{}")
+  requestedById String?
+  decidedById String?
+  decisionNote String?
+  decidedAt  DateTime?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  order     Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  purchase  Purchase  @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  supplier  Supplier  @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  requester Employee? @relation("PurchaseRequester", fields: [requestedById], references: [id], onDelete: SetNull)
+  decider   Employee? @relation("PurchaseRequestDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([status])
+}
+
+/// A record of what the supplier's catalogue looked like at a point in time.
+///
+/// The supplier storefront is not machine-readable, so these snapshots are
+/// captured by a human operator through the assisted workflow. Nothing here
+/// is ever invented — an empty snapshot is recorded as a failed check.
+model SupplierSnapshot {
+  id          String   @id @default(cuid())
+  supplierId  String
+  // The supplier's own product identifier, as shown on the storefront.
+  externalProductId String
+  productName String
+  // Price and currency as observed.
+  price       Float
+  currency    String
+  // Observed stock status: "in_stock" | "out_of_stock" | "unlimited" | "unknown".
+  stockStatus String   @default("unknown")
+  /// Minimum/maximum order quantity if the supplier states one.
+  minQuantity Int?
+  maxQuantity Int?
+  // How this snapshot was obtained: "manual_assisted" | "official_api".
+  source      String   @default("manual_assisted")
+  // Evidence the operator attached: the source URL, notes, a file reference.
+  evidence    String   @default("{}")
+  checkedAt   DateTime @default(now())
+  checkedById String?
+  createdAt   DateTime @default(now())
+
+  supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  checker  Employee? @relation("SnapshotChecker", fields: [checkedById], references: [id], onDelete: SetNull)
+
+  @@unique([supplierId, externalProductId, checkedAt])
+  @@index([supplierId, externalProductId])
+  @@index([checkedAt])
+}
+
+/// A recorded price movement for a supplier product.
+///
+/// A price change after the customer checked out pauses the purchase and
+/// requires administrator review — the system never silently absorbs a
+/// different price.
+model PriceChange {
+  id          String   @id @default(cuid())
+  supplierId  String
+  externalProductId String
+  productId   String?
+  orderId     String?
+  previousPrice Float
+  newPrice    Float
+  currency    String   @default("SAR")
+  // Percentage movement, negative for a price increase.
+  changePercent Float
+  // What the system did about it.
+  action      String   @default("purchase_paused") // enum PriceChangeAction
+  // JSON: the recomputed margin at the new price.
+  impact      String   @default("{}")
+  reviewStatus String  @default("pending") // enum PriceReviewStatus
+  reviewedById String?
+  reviewedAt  DateTime?
+  createdAt   DateTime @default(now())
+
+  supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  order    Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  product  Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  reviewer Employee? @relation("PriceReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([supplierId, externalProductId])
+  @@index([orderId])
+  @@index([reviewStatus])
+}
+
+// ---------------------------------------------------------------------------
+// Delivery
+// ---------------------------------------------------------------------------
+
+model ActivationCode {
+  id        String   @id @default(cuid())
+  orderId   String
+  productId String
+  // The code exactly as retrieved from the supplier.
+  code      String
+  status    String   @default("retrieved") // enum CodeStatus
+  retrievedAt DateTime @default(now())
+  createdAt DateTime @default(now())
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+  @@index([productId])
+}
+
+model QualityInspection {
+  id         String   @id @default(cuid())
+  orderId    String
+  inspectorId String?
+  status     String   @default("pending") // enum InspectionStatus
+  checklist  String   @default("[]") // JSON array of {label, passed}
+  notes      String?
+  inspectedAt DateTime?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  inspector Employee? @relation("QualityInspector", fields: [inspectorId], references: [id], onDelete: SetNull)
+
+  /// The reason a product was rejected. A rejected inspection blocks delivery.
+  rejectionReason String?
+  /// JSON: which product was inspected and which code was checked.
+  evidence String @default("{}")
+
+  @@index([orderId])
+  @@index([status])
+}
+
+model Delivery {
+  id         String   @id @default(cuid())
+  orderId    String
+  status     String   @default("prepared") // enum DeliveryStatus
+  method     String   @default("email")
+  // Set when an administrator authorises the release of the product.
+  authorizedById String?
+  authorizedAt DateTime?
+  deliveredAt DateTime?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  authorizer Employee? @relation("DeliveryAuthorizer", fields: [authorizedById], references: [id], onDelete: SetNull)
+
+  /// Where the product is being delivered to — the customer email address.
+  recipient String?
+  /// The delivery outcome as reported by the email provider.
+  deliveryStatus String?
+  /// JSON: the conditions that were verified before sending.
+  conditionsChecked String @default("{}")
+
+  @@index([orderId])
+  @@index([status])
+}
+
+model EmailDispatch {
+  id        String   @id @default(cuid())
+  orderId   String
+  recipient String
+  subject   String
+  body      String
+  status    String   @default("queued") // enum EmailStatus
+  sentAt    DateTime?
+  providerMessageId String?
+  failureReason String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  /// The email account that sent it.
+  senderId String?
+  sender Employee? @relation("EmailSender", fields: [senderId], references: [id], onDelete: SetNull)
+
+  /// True when the body carries activation codes. Such bodies must never be
+  /// written to logs, metrics or any public output.
+  containsCodes Boolean @default(false)
+  /// The delivery outcome reported back by the provider.
+  deliveryStatus String?
+  /// The number of activation codes included, without the codes themselves.
+  codeCount Int @default(0)
+
+  @@index([orderId])
+  @@index([status])
+}
+
+// ---------------------------------------------------------------------------
+// Finance
+// ---------------------------------------------------------------------------
+
+model LedgerEntry {
+  id        String   @id @default(cuid())
+  orderId   String?
+  // Double-entry style account code, e.g. "4000" revenue, "1200" receivable.
+  account   String
+  direction String   // enum LedgerDirection: debit | credit
+  amount    Float
+  currency  String   @default("SAR")
+  memo      String?
+  createdAt DateTime @default(now())
+
+  order Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([account])
+  @@index([createdAt])
+}
+
+/// A financial transaction imported from a bank statement.
+///
+/// Statements are imported by staff; the importer never asks for and never
+/// stores bank login credentials.
+model BankTransaction {
+  id          String   @id @default(cuid())
+  /// The bank's own transaction reference. Used to detect duplicate imports.
+  transactionReference String?
+  /// The receiving account the money landed in.
+  accountIdentifier String?
+  amount      Float
+  currency    String   @default("SAR")
+  direction   String   @default("credit") // enum TransactionDirection: credit | debit
+  valueDate   DateTime?
+  /// The counterparty name as shown by the bank.
+  counterparty String?
+  /// The transfer reference the customer quoted.
+  transferReference String?
+  // The statement file this row came from.
+  importBatchId String
+  status      String   @default("UNMATCHED") // enum TransactionStatus
+  matchedOrderId String?
+  matchedPaymentId String?
+  // Why a reviewer should look at this row.
+  anomalyReason String?
+  reviewedById String?
+  reviewedAt   DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  importBatch  ImportBatch @relation(fields: [importBatchId], references: [id], onDelete: Cascade)
+  matchedOrder Order?     @relation(fields: [matchedOrderId], references: [id], onDelete: SetNull)
+  matchedPayment Payment? @relation(fields: [matchedPaymentId], references: [id], onDelete: SetNull)
+  reviewer     Employee?  @relation("TransactionReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([importBatchId])
+  @@index([status])
+  @@index([matchedOrderId])
+}
+
+/// One import of a bank statement file.
+///
+/// The file itself is not retained by default; only the parsed rows and a
+/// hash of the file are kept, so a repeated import is detectable.
+model ImportBatch {
+  id          String   @id @default(cuid())
+  filename    String
+  // A hash of the file contents, used to reject a duplicate import.
+  fileHash    String   @unique
+  rowCount    Int      @default(0)
+  importedCount Int    @default(0)
+  duplicateCount Int   @default(0)
+  status      String   @default("completed") // enum ImportStatus
+  importedById String?
+  notes       String?
+  createdAt   DateTime @default(now())
+
+  importedBy   Employee? @relation("BatchImporter", fields: [importedById], references: [id], onDelete: SetNull)
+  transactions BankTransaction[]
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+/// A customer payment submission.
+///
+/// The optional receipt image is supporting evidence only. It is never proof
+/// of payment and never sufficient on its own to verify a transaction.
+model PaymentReceipt {
+  id         String   @id @default(cuid())
+  paymentId  String
+  orderId    String
+  // Where the file is stored. The file itself lives outside the database.
+  storagePath String
+  filename   String
+  contentType String
+  sizeBytes  Int
+  /// A hash of the uploaded bytes, so a duplicate upload is detectable.
+  checksum   String
+  uploadedAt DateTime @default(now())
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([paymentId])
+  @@index([orderId])
+}
+
+/// A fee charged on a transaction — a payment provider fee, a supplier fee,
+/// or any other cost that reduces gross profit.
+model Fee {
+  id          String   @id @default(cuid())
+  orderId     String?
+  account     String   // e.g. "6100" payment processing fees
+  description String
+  amount      Float
+  currency    String   @default("SAR")
+  // "alipay" | "urpay" | "al_rajhi" | "supplier" | "other"
+  category    String   @default("other")
+  createdAt   DateTime @default(now())
+
+  order Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([category])
+  @@index([createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Audit
+// ---------------------------------------------------------------------------
+
+/// A notification raised for the administrator.
+///
+/// Notifications are always recorded in the database so that a decision can
+/// never be lost because an email failed to send.
+model Notification {
+  id         String   @id @default(cuid())
+  /// The event that triggered it: "payment_reported", "transaction_matched",
+  /// "payment_mismatch", "manual_review_required", "admin_approval_required".
+  event      String
+  title      String
+  summary    String
+  /// JSON payload with the details of the event.
+  detail     String   @default("{}")
+  orderId    String?
+  entityId   String?
+  /// Who the notification is for.
+  recipient  String
+  read       Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  order Order? @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([read])
+  @@index([event])
+  @@index([createdAt])
+}
+
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  // The entity type and id the change was applied to.
+  entityType String
+  entityId   String
+  action     String
+  actorId    String?
+  orderId    String?
+  // JSON payload describing before/after values.
+  detail     String   @default("{}")
+  createdAt  DateTime @default(now())
+
+  actor Employee? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  order Order?    @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([orderId])
+  @@index([createdAt])
+}

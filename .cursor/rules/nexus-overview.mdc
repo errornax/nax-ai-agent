@@ -1,0 +1,94 @@
+---
+description: NEXUS AI CORPORATION — architecture, safety boundaries and conventions
+globs: ["**/*"]
+alwaysApply: true
+---
+
+# NEXUS AI CORPORATION
+
+A Next.js 16 application that runs a small digital company: it takes a customer order, verifies
+the payment against a bank record, researches and buys from a supplier, inspects the product,
+delivers an activation code by email, and reports the profit — with a human administrator
+approving every consequential step.
+
+## The one rule that matters most
+
+**An AI employee may prepare work and recommend work. It may never approve a payment, authorise
+a purchase, or release a delivery.** Those require a named human administrator. This boundary is
+enforced in code, not just in documentation:
+
+- `HUMAN_ONLY_TASK_KINDS` in `src/lib/services/task-service.ts`
+- `assertApprovalDecidable` in `src/lib/workflow/approvals.ts`
+- `checkDeliveryConditions` in `src/lib/services/approval-service.ts`
+- `assertPaymentTransition` in `src/lib/workflow/payment-verification.ts`
+
+Do not weaken any of these.
+
+## Non-negotiable safety rules
+
+1. **Paper / demo mode stays the default.** The reasoning is a deterministic local reasoner,
+   labelled DEMO MODE in the interface. Do not hard-code a model key, an API endpoint or a
+   credential, and do not remove the DEMO MODE label.
+
+2. **Manual approval before any real purchase.** The supplier gateway is dry-run only. A purchase
+   is *prepared* by an agent and *performed* by a human. Never add an auto-approve path, and never
+   retry a purchase whose outcome is unknown.
+
+3. **Manual approval before any product delivery.** The gate requires payment approved, purchase
+   confirmed, code retrieved, quality passed, and delivery authorised. A failed inspection blocks
+   delivery — there is no bypass.
+
+4. **No fabricated payment confirmations.** A screenshot, a customer message or an invoice is never
+   proof of payment. Only `PAYMENT_VERIFIED` and then `ADMIN_APPROVED` count as revenue. Never
+   create a `Payment` row to make a workflow succeed. Never invent an activation code or a
+   financial figure.
+
+5. **No real banking automation and no credential scraping.** Reconciliation reads an uploaded
+   statement file and proposes matches. It never logs in to a bank. Where a match is ambiguous,
+   surface it — do not guess.
+
+6. **No destructive database operations without explicit approval.** `prisma migrate reset`,
+   `db push --force`, deleting `prisma/dev.db`, and any unfiltered `DELETE` all require asking
+   the user first.
+
+7. **No production deployment without approval.**
+
+## Secrets
+
+`.env` and `.admin-credentials.txt` are never committed. Never print a secret into a source file,
+a log, a test, a commit message or a report. The logger already redacts credentials — keep it
+that way.
+
+## The database
+
+SQLite. The provider must not change. The Prisma client is generated into `src/generated/prisma`
+— import it from `@/generated/prisma`, **never** from `@prisma/client` (that copy in `node_modules`
+is a stale Postgres client and rejects `file:` URLs; this was defect D-07).
+
+Schema changes go through `prisma/migrations` with `prisma migrate deploy`. Never `db push` for
+a change that needs recording.
+
+## Testing
+
+`npm test` builds an isolated SQLite database from the migrations and runs against it. The
+development database is never touched by the tests. A bug fix needs a test that fails before the
+fix and passes after it.
+
+`npm run typecheck` must be clean and `npm run build` must succeed. `npm run lint` currently
+**fails** — ESLint is not installed (defect D-05, still open). Do not claim linting passes.
+
+## Conventions
+
+- TypeScript strict; no `any` in application code.
+- Business rules are pure functions in `src/lib/workflow/`, separate from the services that
+  persist them.
+- A state change goes through `transitionOrder` and is audited with `writeAuditLog`.
+- Zod validates every API request body.
+- Tailwind 4 with CSS-first `@theme` tokens. Check dark and light, and Arabic RTL and English
+  LTR, before calling a UI change done.
+
+## Read first
+
+- `CURSOR_HANDOFF.md` — the full architecture and current state.
+- `KNOWN_ISSUES.md` — what is still open, most severe first.
+- `FULL_AUDIT_REPORT.md` — the audit and the four fixes applied on 28 November 2026.
