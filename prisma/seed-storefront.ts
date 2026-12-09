@@ -28,6 +28,9 @@ interface SeedProduct {
   inStock: boolean;
   deliveryInstructions: string;
   supplierReference: string;
+  /** Compile compatibility for this unused legacy seed. Not a NAX package. */
+  durationDays: number;
+  maxConcurrentSessions: number;
 }
 
 const PRODUCTS: SeedProduct[] = [
@@ -45,6 +48,8 @@ const PRODUCTS: SeedProduct[] = [
     deliveryInstructions:
       "Your activation key is delivered by email as soon as the order is approved. Keep your order number for support.",
     supplierReference: "JT-PROD-001",
+    durationDays: 365,
+    maxConcurrentSessions: 1,
   },
   {
     name: "NEXUS AI — Team Workspace (5 Seats)",
@@ -60,6 +65,8 @@ const PRODUCTS: SeedProduct[] = [
     deliveryInstructions:
       "Our team will contact you by email to allocate the seats and set up your workspace.",
     supplierReference: "JT-TEAM-005",
+    durationDays: 365,
+    maxConcurrentSessions: 5,
   },
   {
     name: "NEXUS AI — API Access Bundle (10,000 Calls)",
@@ -75,6 +82,8 @@ const PRODUCTS: SeedProduct[] = [
     deliveryInstructions:
       "Your API key and credentials are delivered by email once the order is approved.",
     supplierReference: "JT-API-10K",
+    durationDays: 365,
+    maxConcurrentSessions: 1,
   },
   {
     name: "NEXUS AI — Analytics Add-on (Annual)",
@@ -90,6 +99,8 @@ const PRODUCTS: SeedProduct[] = [
     deliveryInstructions:
       "Add-ons are activated at the start of your next billing cycle after approval.",
     supplierReference: "JT-ANL-001",
+    durationDays: 365,
+    maxConcurrentSessions: 1,
   },
 ];
 
@@ -114,6 +125,8 @@ async function main() {
         unitPrice: item.supplierCost,
         description: item.description,
         category: item.category,
+        durationDays: item.durationDays,
+        maxConcurrentSessions: item.maxConcurrentSessions,
       },
       create: {
         supplierId: supplier.id,
@@ -123,6 +136,8 @@ async function main() {
         description: item.description,
         unitPrice: item.supplierCost,
         currency: "SAR",
+        durationDays: item.durationDays,
+        maxConcurrentSessions: item.maxConcurrentSessions,
         active: true,
       },
     });

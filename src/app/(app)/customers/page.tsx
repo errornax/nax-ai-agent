@@ -1,4 +1,8 @@
+import { sumMoney } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
+import { formatMoney } from "@/lib/i18n/format";
+import { getCopy } from "@/lib/i18n/copy";
+import { customerStatusLabel } from "@/lib/i18n/labels";
 import { requireSession } from "@/modules/auth/guards";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -21,6 +25,7 @@ function customerTone(status: string): BadgeTone {
 
 export default async function CustomersPage({ searchParams }: CustomersPageProps) {
   await requireSession();
+  const { locale, t } = await getCopy();
 
   const params = await searchParams;
   const query = params.q?.trim() ?? "";
@@ -51,9 +56,11 @@ export default async function CustomersPage({ searchParams }: CustomersPageProps
     // Total spending counts only orders that reached a paid state, so a
     // pending or cancelled order does not inflate the figure.
     const paidStatuses = ["PAYMENT_VERIFIED", "PAYMENT_APPROVED", "SUPPLIER_CHECKING", "PRODUCT_AVAILABLE", "PURCHASE_PREPARATION", "AWAITING_PURCHASE_APPROVAL", "PURCHASE_APPROVED", "PURCHASE_COMPLETED", "QUALITY_CHECK", "QUALITY_APPROVED", "DELIVERY_AUTHORIZED", "DELIVERY_IN_PROGRESS", "DELIVERED", "COMPLETED"];
-    const totalSpending = customer.orders
-      .filter((order) => paidStatuses.includes(order.status))
-      .reduce((sum, order) => sum + order.totalAmount, 0);
+    const totalSpending = sumMoney(
+      customer.orders
+        .filter((order) => paidStatuses.includes(order.status))
+        .map((order) => order.totalAmount),
+    );
 
     return {
       id: customer.id,
@@ -71,9 +78,9 @@ export default async function CustomersPage({ searchParams }: CustomersPageProps
   return (
     <div>
       <PageHeader
-        title="Customers"
-        description="Customer profiles, order history and lifetime spend."
-        breadcrumbs={[{ label: "Customers" }]}
+        title={t("page.customers.title")}
+        description={t("page.customers.subtitle")}
+        breadcrumbs={[{ label: t("nav.customers") }]}
         actions={
           <span className="nexus-badge text-[var(--nx-text-muted)]">
             {rows.length} customer{rows.length === 1 ? "" : "s"}
@@ -88,22 +95,18 @@ export default async function CustomersPage({ searchParams }: CustomersPageProps
       <section className="nx-panel overflow-hidden">
         {rows.length === 0 ? (
           <EmptyState
-            title="No customers found"
-            description={
-              query
-                ? "No customer matches that search."
-                : "Customers appear here once they place an order."
-            }
+            title={t("customers.none")}
+            description={query ? t("customers.noneSearch") : t("customers.noneYet")}
           />
         ) : (
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Customer</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead align="center">Orders</TableHead>
-                <TableHead align="end">Total spend</TableHead>
-                <TableHead align="end">Registered</TableHead>
+                <TableHead>{t("common.customer")}</TableHead>
+                <TableHead>{t("common.status")}</TableHead>
+                <TableHead align="center">{t("common.orders")}</TableHead>
+                <TableHead align="end">{t("common.totalSpend")}</TableHead>
+                <TableHead align="end">{t("common.registered")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -124,14 +127,14 @@ export default async function CustomersPage({ searchParams }: CustomersPageProps
                   </TableCell>
                   <TableCell>
                     <StatusBadge tone={customerTone(customer.status)} dot>
-                      {customer.status}
+                      {customerStatusLabel(locale, customer.status)}
                     </StatusBadge>
                   </TableCell>
                   <TableCell align="center" className="tabular-nums">
                     {customer.orderCount}
                   </TableCell>
                   <TableCell align="end" className="tabular-nums">
-                    {customer.totalSpending.toFixed(2)} {customer.currency}
+                    {formatMoney(locale, customer.totalSpending, customer.currency)}
                   </TableCell>
                   <TableCell align="end" className="whitespace-nowrap text-[var(--nx-text-muted)]">
                     {new Date(customer.createdAt).toLocaleDateString()}

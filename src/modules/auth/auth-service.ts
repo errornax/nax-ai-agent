@@ -40,7 +40,7 @@ export interface LoginInput {
 }
 
 export type LoginResult =
-  | { ok: true; token: string; sessionId: string; user: SessionUser; expiresIn: number }
+  | { ok: true; token: string; sessionId: string; user: SessionUser; expiresIn: number; employeeId?: string | null }
   | { ok: false; reason: LoginFailureReason; message: string; retryAfterSeconds?: number };
 
 /**
@@ -209,7 +209,7 @@ export async function login(input: LoginInput): Promise<LoginResult> {
     entityId: user.id,
     action: "auth.login",
     actorId: user.employeeId ?? null,
-    detail: { email, role, ipAddress: input.ipAddress, sessionId },
+    detail: { email, role, ipAddress: input.ipAddress, sessionId, employeeId: user.employeeId },
   });
 
   return {
@@ -218,6 +218,7 @@ export async function login(input: LoginInput): Promise<LoginResult> {
     sessionId,
     user: sessionUser,
     expiresIn: SESSION_MAX_AGE_SECONDS,
+    employeeId: user.employeeId,
   };
 }
 
@@ -228,6 +229,7 @@ export async function login(input: LoginInput): Promise<LoginResult> {
 export async function logout(
   sessionId: string | undefined,
   userId?: string,
+  employeeId?: string | null,
 ): Promise<void> {
   if (!sessionId) return;
 
@@ -240,6 +242,7 @@ export async function logout(
     entityType: "Auth",
     entityId: userId ?? sessionId,
     action: "auth.logout",
+    actorId: employeeId ?? null,
     detail: { sessionId },
   });
 }

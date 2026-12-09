@@ -2,14 +2,15 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { validateCsrfPair, readCsrfCookie } from "@/modules/auth/csrf";
 import { CSRF_HEADER_NAME } from "@/modules/auth/session";
-import { submitTransferReport, attachReceipt } from "@/lib/services/payment-service";
+import { submitTransferReport, attachReceipt, assertCustomerOwnsOrder, MAX_RECEIPT_BYTES } from "@/lib/services/payment-service";
 import { isPaymentProvider } from "@/lib/workflow/payment-verification";
 
 export const dynamic = "force-dynamic";
 
 const ReportSchema = z.object({
   orderId: z.string().min(1),
-  provider: z.enum(["al_rajhi", "urpay"]),
+  accessCode: z.string().trim().min(1),
+  provider: z.enum(["al_rajhi", "urpay", "bank_transfer"]),
   amount: z.number().positive(),
   transferReference: z.string().trim().min(1).max(120),
   transferDate: z.string().optional(),
@@ -50,9 +51,13 @@ export async function POST(request: Request) {
     return Response.json({ error: "Unknown payment method." }, { status: 400 });
   }
 
-  const order = await prisma.order.findUnique({ where: { id: parsed.data.orderId } });
-  if (!order) {
-    return Response.json({ error: "That order does not exist." }, { status: 404 });
+  try {
+    await assertCustomerOwnsOrder(parsed.data.orderId, parsed.data.accessCode);
+  } catch (error) {
+    return Response.json(
+      { error: error instanceof Error ? error.message : "That order could not be confirmed." },
+      { status: 403 },
+    );
   }
 
   try {
@@ -99,6 +104,25 @@ async function handleMultipart(request: Request) {
     return Response.json({ error: "Unknown payment method." }, { status: 400 });
   }
 
+  const accessCode = form.get("accessCode");
+  if (typeof accessCode !== "string" || accessCode.trim().length === 0) {
+    return Response.json({ error: "That order could not be confirmed." }, { status: 403 });
+  }
+  try {
+    await assertCustomerOwnsOrder(orderId, accessCode);
+  } catch (error) {
+    return Response.json(
+      { error: error instanceof Error ? error.message : "That order could not be confirmed." },
+      { status: 403 },
+    );
+  }
+
+  const file = form.get("receipt");
+  const hasReceipt = file instanceof File && file.size > 0;
+  if (hasReceipt && file.size > MAX_RECEIPT_BYTES) {
+    return Response.json({ error: "A receipt may be at most 5 MB." }, { status: 400 });
+  }
+
   let paymentId: string;
 
   try {
@@ -117,14 +141,23 @@ async function handleMultipart(request: Request) {
     );
   }
 
-  // The receipt is optional. It is stored as supporting evidence only.
-  const file = form.get("receipt");
-  if (file instanceof File && file.size > 0) {
+  const receipt = hasReceipt ? file : null;
+  if (receipt) {
     try {
-      const buffer = Buffer.from(await file.arrayBuffer());
+      const payment = await prisma.payment.findUnique({
+        where: { id: paymentId },
+        select: { orderId: true },
+      });
+      if (!payment || payment.orderId !== orderId) {
+        return Response.json(
+          { ok: true, paymentId, receiptError: "That order could not be confirmed." },
+          { status: 200 },
+        );
+      }
+      const buffer = Buffer.from(await receipt.arrayBuffer());
       await attachReceipt(
         paymentId,
-        { buffer, filename: file.name, contentType: file.type },
+        { buffer, filename: receipt.name, contentType: receipt.type },
         null,
       );
     } catch (error) {

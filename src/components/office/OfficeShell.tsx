@@ -1,110 +1,244 @@
 "use client";
 
-import { useState } from "react";
-import { OfficeCanvas } from "@/components/office/OfficeCanvas";
+import { useEffect, useMemo, useReducer, useState } from "react";
+import dynamic from "next/dynamic";
+import Link from "next/link";
 import { OfficeFloorPlan2D } from "@/components/office/OfficeFloorPlan2D";
-import { Button } from "@/components/ui/Button";
-import { StatusBadge } from "@/components/ui/StatusBadge";
+import { OfficeNavigation } from "@/components/office/OfficeNavigation";
+import { OfficeCameraControls } from "@/components/office/OfficeCameraControls";
+import { EmployeeProfile } from "@/components/office/EmployeeProfile";
+import { OfficeDashboard } from "@/components/office/OfficeDashboard";
+import { LanguageSwitcher } from "@/components/i18n/LanguageSwitcher";
+import { useI18n } from "@/components/providers/I18nProvider";
+import { useFormat } from "@/components/providers/useFormat";
 import { DEPARTMENTS } from "@/lib/office/floor-plan";
-import type { OfficeEmployee } from "@/lib/types";
+import {
+  createOfficeShellState,
+  officeShellReducer,
+} from "@/lib/office/live-state";
+import { createOfficePoller, fetchOfficeSnapshot } from "@/lib/office/poll";
+import { usePresentedEmployees } from "@/components/office/useEmployeeTravel";
+import {
+  DEFAULT_OFFICE_POLL_INTERVAL_MS,
+  type OfficeActivityItem,
+} from "@/lib/office/snapshot";
+import type { OfficeEmployee, OfficeMetrics, OfficeTask } from "@/lib/types";
+
+/**
+ * The 3D office is heavy, so it is loaded on the client only, on demand.
+ * The 2D plan is always available beside it and is the fallback when WebGL
+ * is unavailable or the device is too slow.
+ */
+const OfficeCanvas = dynamic(
+  () => import("@/components/office/OfficeCanvas").then((module) => module.OfficeCanvas),
+  {
+    ssr: false,
+    loading: () => <OfficeLoadingState />,
+  },
+);
 
 interface OfficeShellProps {
   employees: OfficeEmployee[];
+  metrics: OfficeMetrics;
+  tasks: OfficeTask[];
+  activity: OfficeActivityItem[];
+  /** When the server snapshot was read. */
+  initialUpdatedAt: string;
+  /** How often to read a new snapshot while this screen is open. */
+  pollIntervalMs?: number;
+}
+
+/**
+ * The loading state for the 3D scene.
+ */
+function OfficeLoadingState() {
+  return (
+    <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-[#e6ded2]">
+      <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#b9ae9c] border-t-[#2f6b52]" />
+      <p className="text-sm font-medium text-[#4a423a]">Preparing the office…</p>
+      <p className="text-xs text-[#7a7062]">Building the 3D floor plate</p>
+    </div>
+  );
 }
 
 /**
  * The office screen.
  *
- * The 3D office is the primary view. A 2D floor plan is always available
- * beside it, which serves as the fallback when WebGL is unavailable or the
- * device is too slow for the 3D scene.
+ * The 3D office is the primary view. The navigation moves the camera to a
+ * department, the employee list selects a person, and the dashboard shows
+ * the company's real state on the wall screens.
  */
-export function OfficeShell({ employees }: OfficeShellProps) {
-  const [focusedDepartment, setFocusedDepartment] = useState<string | null>(null);
-  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
-  const [view, setView] = useState<"3d" | "2d">("3d");
+export function OfficeShell({
+  employees,
+  metrics,
+  tasks,
+  activity,
+  initialUpdatedAt,
+  pollIntervalMs = DEFAULT_OFFICE_POLL_INTERVAL_MS,
+}: OfficeShellProps) {
+  const { locale, t } = useI18n();
+  const { time } = useFormat();
+  const [webgl, setWebgl] = useState<boolean | null>(null);
+  const [areasOpen, setAreasOpen] = useState(false);
+  const [peopleOpen, setPeopleOpen] = useState(false);
+  const [state, dispatch] = useReducer(
+    officeShellReducer,
+    undefined,
+    () =>
+      createOfficeShellState({
+        employees,
+        metrics,
+        tasks,
+        activity,
+        updatedAt: initialUpdatedAt,
+      }),
+  );
 
-  const selected = employees.find((employee) => employee.id === selectedEmployeeId) ?? null;
+  const { interaction, data } = state;
+  const {
+    focusedDepartment,
+    selectedEmployeeId,
+    focusEmployeeId,
+    mode,
+    view,
+    dashboardOpen,
+  } = interaction;
 
-  const inFocusedDepartment = focusedDepartment
-    ? employees.filter((employee) => {
-        const department = DEPARTMENTS.find(
-          (item) => item.role === employee.role,
-        );
-        return department?.id === focusedDepartment;
-      })
-    : employees;
+  // Refresh the figures without remounting the scene. The canvas keeps its
+  // own camera; this effect only replaces the company data.
+  useEffect(() => {
+    const poller = createOfficePoller({
+      intervalMs: pollIntervalMs,
+      fetchSnapshot: fetchOfficeSnapshot,
+      onSuccess: (snapshot) => dispatch({ type: "snapshot", snapshot }),
+      onError: () => dispatch({ type: "refresh-error" }),
+    });
+    poller.start();
+    return () => poller.stop();
+  }, [pollIntervalMs]);
+
+  useEffect(() => {
+    try {
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+      setWebgl(Boolean(context));
+    } catch {
+      setWebgl(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (selectedEmployeeId) setPeopleOpen(true);
+  }, [selectedEmployeeId]);
+
+  const headcount = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const department of DEPARTMENTS) {
+      counts[department.id] = data.employees.filter(
+        (employee) => employee.role === department.role,
+      ).length;
+    }
+    return counts;
+  }, [data]);
+
+  const presentedEmployees = usePresentedEmployees(data.employees);
+  const focusedDepartmentData = focusedDepartment
+    ? DEPARTMENTS.find((department) => department.id === focusedDepartment) ?? null
+    : null;
+
+  const handleSelectEmployee = (employeeId: string | null) => {
+    dispatch({ type: "select-employee", employeeId });
+  };
+
+  const handleFocusDepartment = (departmentId: string | null) => {
+    dispatch({ type: "focus-department", departmentId });
+  };
+
+  const handleResetCamera = () => {
+    dispatch({ type: "reset-camera" });
+  };
+
+  const updatedLabel = data.updatedAt
+    ? `${locale === "ar" ? "آخر تحديث" : "Updated"} ${time(data.updatedAt)}`
+    : null;
+  const show3d = view === "3d" && webgl !== false;
+  const placeName = focusedDepartmentData
+    ? locale === "ar"
+      ? focusedDepartmentData.labelAr
+      : focusedDepartmentData.label
+    : t("nav.office");
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[16rem_1fr_18rem]">
-      {/* Department navigation */}
-      <nav className="nx-panel h-fit p-3">
-        <p className="nx-eyebrow px-1">Departments</p>
-        <ul className="mt-2 space-y-0.5">
-          <li>
-            <button
-              type="button"
-              onClick={() => setFocusedDepartment(null)}
-              className={`w-full rounded-[7px] px-2.5 py-2 text-start text-[0.8125rem] transition ${
-                focusedDepartment === null
-                  ? "bg-[var(--nx-accent-muted)] text-[var(--nx-accent)]"
-                  : "text-[var(--nx-text-secondary)] hover:bg-[var(--nx-surface-raised)]"
+    <div className="flex h-dvh flex-col bg-[var(--nx-bg)]">
+      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--nx-border)] px-3 py-2">
+        <Link
+          href="/dashboard"
+          className="inline-flex h-8 items-center rounded-[8px] border border-[var(--nx-border-strong)] px-3 text-[0.75rem] font-medium text-[var(--nx-text)]"
+        >
+          {t("office.back")}
+        </Link>
+        <p className="max-w-[16rem] truncate text-[0.6875rem] font-semibold text-[var(--nx-text)]">
+          {t("app.name")}
+        </p>
+        <h1 className="min-w-0 truncate text-sm font-semibold text-[var(--nx-text)]">{placeName}</h1>
+        <span className="rounded-full border border-[var(--nx-warning-border)] bg-[var(--nx-warning-muted)] px-2 py-0.5 text-[0.625rem] font-semibold text-[var(--nx-text)]">
+          {t("settings.demo")}
+        </span>
+        <p className="hidden min-w-0 flex-1 truncate text-[0.6875rem] text-[var(--nx-text-muted)] lg:block">
+          {t("office.pose")}
+        </p>
+        <div className="ms-auto flex flex-wrap items-center gap-2">
+          <LanguageSwitcher />
+          <button
+            type="button"
+            className="rounded-[8px] border border-[var(--nx-border)] px-2.5 py-1 text-[0.6875rem] xl:hidden"
+            aria-expanded={areasOpen}
+            onClick={() => setAreasOpen((open) => !open)}
+          >
+            {t("office.areas")}
+          </button>
+          <button
+            type="button"
+            className="rounded-[8px] border border-[var(--nx-border)] px-2.5 py-1 text-[0.6875rem] xl:hidden"
+            aria-expanded={peopleOpen}
+            onClick={() => setPeopleOpen((open) => !open)}
+          >
+            {t("office.people")}
+          </button>
+          <p
+            className="flex items-center gap-1.5 text-[0.625rem] text-[var(--nx-text-muted)]"
+            aria-live="polite"
+            data-office-connection={data.connection}
+          >
+            <span
+              className={`inline-block h-1.5 w-1.5 rounded-full ${
+                data.connection === "live" ? "bg-[var(--nx-success)]" : "bg-[var(--nx-warning)]"
               }`}
-            >
-              Whole office
-            </button>
-          </li>
-          {DEPARTMENTS.map((department) => {
-            const count = employees.filter(
-              (employee) => employee.role === department.role,
-            ).length;
-
-            return (
-              <li key={department.id}>
-                <button
-                  type="button"
-                  onClick={() => setFocusedDepartment(department.id)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-[7px] px-2.5 py-2 text-start transition ${
-                    focusedDepartment === department.id
-                      ? "bg-[var(--nx-accent-muted)] text-[var(--nx-accent)]"
-                      : "text-[var(--nx-text-secondary)] hover:bg-[var(--nx-surface-raised)]"
-                  }`}
-                >
-                  <span className="min-w-0">
-                    <span className="block truncate text-[0.8125rem] font-medium">
-                      {department.label}
-                    </span>
-                    <span className="block truncate text-[0.625rem] text-[var(--nx-text-subtle)]">
-                      {department.labelAr}
-                    </span>
-                  </span>
-                  <span className="shrink-0 text-[0.625rem] tabular-nums text-[var(--nx-text-subtle)]">
-                    {count}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      </nav>
-
-      {/* The office itself */}
-      <div className="min-w-0">
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-semibold text-[var(--nx-text)]">
-              {focusedDepartment
-                ? DEPARTMENTS.find((department) => department.id === focusedDepartment)?.label
-                : "NEXUS AI Corporation"}
-            </h2>
-            <p className="text-xs text-[var(--nx-text-muted)]">
-              {focusedDepartment
-                ? DEPARTMENTS.find((department) => department.id === focusedDepartment)?.description
-                : "Nine departments, seven AI employees, all at their real workstations."}
-            </p>
-          </div>
-
-          <div className="flex shrink-0 gap-1 rounded-[9px] border border-[var(--nx-border)] p-1">
+              aria-hidden
+            />
+            <span>
+              {data.connection === "live"
+                ? locale === "ar"
+                  ? "متصل"
+                  : "Live"
+                : locale === "ar"
+                  ? "تعذّر التحديث"
+                  : "Refresh unavailable"}
+            </span>
+            {updatedLabel ? <time dateTime={data.updatedAt ?? undefined}>{updatedLabel}</time> : null}
+          </p>
+          <button
+            type="button"
+            onClick={() => dispatch({ type: "toggle-dashboard" })}
+            className={`rounded-[9px] border px-3 py-1.5 text-[0.6875rem] font-medium transition ${
+              dashboardOpen
+                ? "border-[var(--nx-accent-border)] bg-[var(--nx-accent-muted)] text-[var(--nx-accent)]"
+                : "border-[var(--nx-border)] text-[var(--nx-text-muted)] hover:text-[var(--nx-text)]"
+            }`}
+          >
+            {locale === "ar" ? "لوحة البيانات" : "Dashboard"}
+          </button>
+          <div className="flex gap-1 rounded-[9px] border border-[var(--nx-border)] p-1">
             {(
               [
                 { value: "3d", label: "3D" },
@@ -114,10 +248,11 @@ export function OfficeShell({ employees }: OfficeShellProps) {
               <button
                 key={option.value}
                 type="button"
-                onClick={() => setView(option.value)}
-                className={`rounded-[6px] px-3 py-1 text-[0.6875rem] font-medium transition ${
-                  view === option.value
-                    ? "bg-[var(--nx-accent)] text-[var(--nx-accent-contrast)]"
+                disabled={option.value === "3d" && webgl === false}
+                onClick={() => dispatch({ type: "set-view", view: option.value })}
+                className={`rounded-[6px] px-3 py-1 text-[0.6875rem] font-medium transition disabled:opacity-40 ${
+                  (option.value === "3d" ? show3d : !show3d)
+                    ? "bg-[var(--nx-accent)] text-[var(--nx-accent-fg)]"
                     : "text-[var(--nx-text-muted)] hover:text-[var(--nx-text)]"
                 }`}
               >
@@ -126,94 +261,84 @@ export function OfficeShell({ employees }: OfficeShellProps) {
             ))}
           </div>
         </div>
+      </header>
 
-        <div className="h-[calc(100vh-16rem)] min-h-[28rem]">
-          {view === "3d" ? (
+      <div className="relative min-h-0 flex-1">
+        <div className="absolute inset-0">
+          {show3d ? (
             <OfficeCanvas
-              employees={employees}
+              employees={presentedEmployees}
               focusedDepartment={focusedDepartment}
-              onSelectEmployee={setSelectedEmployeeId}
+              onSelectEmployee={handleSelectEmployee}
+              mode={mode}
+              focusEmployeeId={focusEmployeeId}
             />
           ) : (
             <OfficeFloorPlan2D
-              employees={employees}
+              employees={presentedEmployees}
               focusedDepartment={focusedDepartment}
-              onSelectEmployee={setSelectedEmployeeId}
+              onSelectEmployee={handleSelectEmployee}
               selectedEmployeeId={selectedEmployeeId}
             />
           )}
         </div>
-      </div>
 
-      {/* The employee panel */}
-      <aside className="nx-panel h-fit p-3">
-        <p className="nx-eyebrow px-1">
-          {focusedDepartment ? "In this department" : "All employees"}
-        </p>
+        {webgl === false && (
+          <p className="absolute inset-x-3 top-3 z-20 rounded-[10px] border border-[var(--nx-border)] bg-[var(--nx-bg)] px-3 py-2 text-xs text-[var(--nx-text-secondary)]">
+            {t("office.webgl")}
+          </p>
+        )}
 
-        <ul className="mt-2 space-y-1">
-          {inFocusedDepartment.map((employee) => (
-            <li key={employee.id}>
-              <button
-                type="button"
-                onClick={() => setSelectedEmployeeId(employee.id)}
-                className={`w-full rounded-[7px] px-2.5 py-2 text-start transition ${
-                  selectedEmployeeId === employee.id
-                    ? "bg-[var(--nx-accent-muted)]"
-                    : "hover:bg-[var(--nx-surface-raised)]"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="min-w-0 truncate text-[0.8125rem] font-medium text-[var(--nx-text)]">
-                    {employee.name}
-                  </span>
-                  <span
-                    className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: employee.statusColor }}
-                    title={employee.agentStatus}
-                  />
-                </div>
-                <p className="truncate text-[0.625rem] text-[var(--nx-text-subtle)]">
-                  {employee.title}
-                </p>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div
+          className={`absolute start-3 top-3 z-10 max-h-[calc(100%-6.5rem)] w-[15rem] overflow-y-auto ${
+            areasOpen ? "block" : "hidden"
+          } xl:block`}
+        >
+          <OfficeNavigation
+            departments={DEPARTMENTS}
+            headcount={headcount}
+            focusedDepartment={focusedDepartment}
+            onFocusDepartment={handleFocusDepartment}
+            locale={locale}
+          />
+        </div>
 
-        {selected && (
-          <div className="mt-3 border-t border-[var(--nx-border-subtle)] pt-3">
-            <p className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">
-              {selected.name}
-            </p>
-            <p className="text-xs text-[var(--nx-text-muted)]">{selected.title}</p>
+        <div
+          className={`absolute end-3 top-3 z-10 max-h-[calc(100%-6.5rem)] w-[19rem] overflow-y-auto ${
+            peopleOpen ? "block" : "hidden"
+          } xl:block`}
+        >
+          <EmployeeProfile
+            employees={presentedEmployees}
+            selectedEmployeeId={selectedEmployeeId}
+            onSelectEmployee={handleSelectEmployee}
+            locale={locale}
+          />
+        </div>
 
-            <div className="mt-2">
-              <StatusBadge tone={selected.agentStatus === "working" ? "success" : "neutral"} dot>
-                {selected.agentStatus}
-              </StatusBadge>
-            </div>
+        <div className="absolute inset-x-3 bottom-3 z-10 xl:inset-x-[16.5rem]">
+          <div className="nx-panel px-3 py-2">
+            <OfficeCameraControls
+              mode={mode}
+              onModeChange={(next) => dispatch({ type: "set-mode", mode: next })}
+              onReset={handleResetCamera}
+              hasFocus={Boolean(focusedDepartment || focusEmployeeId)}
+            />
+          </div>
+        </div>
 
-            <p className="mt-2.5 text-[0.6875rem] leading-relaxed text-[var(--nx-text-secondary)]">
-              {selected.currentTask ?? "Idle — awaiting an assignment."}
-            </p>
-
-            <p className="mt-2 text-[0.625rem] text-[var(--nx-text-subtle)]">
-              Workstation: {selected.workstationLabel}
-            </p>
-
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              className="mt-3 w-full"
-              onClick={() => setSelectedEmployeeId(null)}
-            >
-              Clear selection
-            </Button>
+        {dashboardOpen && (
+          <div className="absolute inset-x-3 bottom-20 z-20 max-h-[45%] overflow-y-auto">
+            <OfficeDashboard
+              metrics={data.metrics}
+              tasks={data.tasks}
+              activity={data.activity}
+              employees={presentedEmployees}
+              locale={locale}
+            />
           </div>
         )}
-      </aside>
+      </div>
     </div>
   );
 }

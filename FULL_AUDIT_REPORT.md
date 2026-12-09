@@ -323,13 +323,13 @@ model provider actually reachable?
 
 | Employee | Role | Classification | Login | Tasks | Messages |
 | --- | --- | --- | --- | --- | --- |
-| Alexander Morgan | CEO | **MOCK AGENT** | ✅ | ✅ | ✅ |
-| Sarah Mitchell | Customer Operations | **MOCK AGENT** | ❌ | ❌ | ❌ |
-| Daniel Chen | Supplier Research | **MOCK AGENT** | ❌ | ❌ | ❌ |
-| Michael Carter | Purchasing & Payment | **MOCK AGENT** | ❌ | ❌ | ❌ |
-| Emma Williams | Digital Delivery | **MOCK AGENT** | ❌ | ❌ | ❌ |
-| Sophia Anderson | Quality Assurance | **MOCK AGENT** | ❌ | ❌ | ❌ |
-| James Wilson | Finance & Accounting | **MOCK AGENT** | ❌ | ❌ | ❌ |
+| Naif | CEO | **MOCK AGENT** | ✅ | ✅ | ✅ |
+| Afnan | Customer Operations | **MOCK AGENT** | ❌ | ❌ | ❌ |
+| Yasser | Supplier Research | **MOCK AGENT** | ❌ | ❌ | ❌ |
+| Salem | Purchasing & Payment | **MOCK AGENT** | ❌ | ❌ | ❌ |
+| Mohammed | Digital Delivery | **MOCK AGENT** | ❌ | ❌ | ❌ |
+| Azzouz | Quality Assurance | **MOCK AGENT** | ❌ | ❌ | ❌ |
+| Khaled | Finance & Accounting | **MOCK AGENT** | ❌ | ❌ | ❌ |
 
 **No employee is a REAL AI AGENT.** No model provider is configured: `hasApiKey = false`, and
 `demoMode = true`. The local reasoner explicitly emits
@@ -355,7 +355,7 @@ and cannot be driven individually. Only the CEO has credentials.
 **Finding D-10:** `enqueueTask` accepts a `kind` parameter but **never persists it** — the `Task`
 model has no `kind` column. The orchestrator therefore recovers the kind from a title-heuristic
 (`readKind`), so a task titled "Orchestrator probe" routes to `answer_question` → the CEO instead of
-its intended role. Observed: a `review_order` task was dispatched to Alexander Morgan rather than to
+its intended role. Observed: a `review_order` task was dispatched to Naif rather than to
 Customer Operations. The `ROLE_FOR_KIND` table is correct and unit-tested, but it is only reached when
 the title happens to contain a keyword.
 
@@ -971,6 +971,23 @@ payment.admin_approved             ← new
 | `scripts/vitest-global-setup.ts` | Builds an **isolated** SQLite database from the migrations before the suite runs. The development database is never touched. |
 | `scripts/test-fixtures.ts` | Creates the test administrator **without** touching `.admin-credentials.txt` — this avoids the D-15 defect. |
 | `scripts/setup-test-db.ts` | The same setup, runnable by hand. |
+
+## 20b. D-17 — Delivery authorisation was not part of `satisfied`
+
+Found during the Cursor review on 28 November 2026, after the four repairs above.
+
+**Root cause.** `checkDeliveryConditions` appended "Delivery has not been authorised." to `missing`, then set `satisfied` from payment, purchase, code and quality alone. `prepareDelivery` treated `satisfied` as permission to create a `Delivery` row and to call `queueEmail`. The prepare route only requires `deliveries.execute`, so that permission was enough to queue an activation-code email with no `delivery_authorization` approval.
+
+**Fix.**
+
+- `satisfied` is true only when those four conditions hold and an attributed `delivery_authorization` approval is still valid for the order status (`DELIVERY_AUTHORIZED` or `DELIVERY_IN_PROGRESS`).
+- `prepareDelivery` checks the approval row and `order.status === "DELIVERY_AUTHORIZED"` on their own, before any insert. A second preparation, including one already in `prepared`, is refused.
+- `queueEmail` writes nothing unless that authorisation is still valid, and it refuses a second dispatch for the order.
+- `recordDeliveryOutcome` re-reads the authorisation and the full condition set before it updates a delivery. A rejected approval, a missing actor, or an order that has left the release states does not change the delivery, the dispatch, or the code.
+
+Approval history is left in place. No email provider, supplier, or payment gateway was connected. The development database was not migrated or modified.
+
+**Evidence.** `tests/delivery-authorization.test.ts`, 7 tests: missing authorisation, `deliveries.execute` without a grant, an explicit grant, a failed inspection, a missing code, a duplicate preparation, and a revoked or invalidated grant. Full suite: 155 passed. `tsc --noEmit`: 0 errors. `npm run build`: compiled successfully.
 
 ## 21. Remaining limitations
 

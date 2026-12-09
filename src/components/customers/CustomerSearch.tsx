@@ -4,10 +4,12 @@ import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { useTranslation } from "@/components/providers/I18nProvider";
 
 /** Customer list filter. Uses a plain form so it works without JavaScript. */
 export function CustomerSearch() {
   const router = useRouter();
+  const t = useTranslation();
   const [query, setQuery] = useState("");
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -22,12 +24,12 @@ export function CustomerSearch() {
       <Input
         value={query}
         onChange={(event) => setQuery(event.target.value)}
-        placeholder="Search by name, email or phone…"
-        aria-label="Search customers"
+        placeholder={t("customers.search")}
+        aria-label={t("customers.searchLabel")}
         className="max-w-sm"
       />
       <Button type="submit" variant="secondary">
-        Search
+        {t("common.search")}
       </Button>
     </form>
   );

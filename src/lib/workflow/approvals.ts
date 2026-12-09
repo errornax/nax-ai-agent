@@ -78,6 +78,39 @@ export function hasApproval(
   return approvals.some((a) => a.stage === stage && a.status === "approved" && Boolean(a.actorId));
 }
 
+/**
+ * Order statuses in which a granted delivery authorisation may still release
+ * a product. Leaving these states invalidates the authorisation for release
+ * even if the approval row is still on record.
+ */
+export const DELIVERY_RELEASE_STATUSES = ["DELIVERY_AUTHORIZED", "DELIVERY_IN_PROGRESS"] as const;
+
+export type DeliveryReleaseStatus = (typeof DELIVERY_RELEASE_STATUSES)[number];
+
+/** An attributed, approved delivery-authorisation gate. */
+export function hasDeliveryAuthorization(
+  approvals: readonly { stage: string; status: string; actorId: string | null }[],
+): boolean {
+  return hasApproval(approvals, "delivery_authorization");
+}
+
+/**
+ * A delivery may be prepared or released only while the human authorisation
+ * is still approved and the order is still in a release state.
+ *
+ * A rejected, pending, or anonymous approval does not count. An order that
+ * has left the authorised states does not count either.
+ */
+export function isDeliveryAuthorizationValid(
+  approvals: readonly { stage: string; status: string; actorId: string | null }[],
+  orderStatus: string,
+): boolean {
+  return (
+    hasDeliveryAuthorization(approvals) &&
+    (DELIVERY_RELEASE_STATUSES as readonly string[]).includes(orderStatus)
+  );
+}
+
 /** The status a stage unlocks, typed for the state machine. */
 export function targetStatusFor(stage: ApprovalStage): OrderStatus {
   return GATE_TARGET_STATUS[stage];

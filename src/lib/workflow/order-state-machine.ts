@@ -125,7 +125,10 @@ const TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
   PAYMENT_VERIFIED: ["AWAITING_ADMIN_APPROVAL", "CANCELLED"],
   // Administrator gate — approval moves the order to PAYMENT_APPROVED.
   AWAITING_ADMIN_APPROVAL: ["PAYMENT_APPROVED", "REFUND_PENDING", "CANCELLED"],
-  PAYMENT_APPROVED: ["SUPPLIER_CHECKING", "CANCELLED"],
+  // A subscription plan may be released by an administrator after payment
+  // approval. Other orders stay on the supplier path; the order service
+  // refuses this edge unless the order is one of the four plans.
+  PAYMENT_APPROVED: ["SUPPLIER_CHECKING", "DELIVERY_AUTHORIZED", "CANCELLED"],
   SUPPLIER_CHECKING: [
     "PRODUCT_AVAILABLE",
     "PRODUCT_UNAVAILABLE",

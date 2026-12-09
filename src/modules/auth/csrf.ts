@@ -11,6 +11,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { CSRF_COOKIE_NAME, CSRF_HEADER_NAME } from "./session";
+import { readCookieValue } from "./double-submit";
 
 export function generateCsrfToken(): string {
   return randomBytes(32).toString("hex");
@@ -82,10 +83,5 @@ export function validateCsrfPair(headerToken: string | null, cookieToken: string
 
 /** Extract the CSRF token from a request's cookie header. */
 export function readCsrfCookie(request: Request): string | null {
-  const header = request.headers.get("cookie") ?? "";
-  const match = header
-    .split(";")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(`${CSRF_COOKIE_NAME}=`));
-  return match ? decodeURIComponent(match.slice(CSRF_COOKIE_NAME.length + 1)) : null;
+  return readCookieValue(request.headers.get("cookie") ?? "", CSRF_COOKIE_NAME);
 }

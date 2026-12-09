@@ -301,13 +301,13 @@ but the integration layer is mock or demo. Do not describe it as complete.
 
 | Employee | Role | Handles |
 | --- | --- | --- |
-| Alexander Morgan | `ceo` | Coordination, company-wide status, advising the administrator |
-| Sarah Mitchell | `customer_operations` | Receiving orders, confirming details, keeping the customer informed |
-| Daniel Chen | `supplier_research` | Supplier products, observed prices and stock, flagging price changes |
-| Michael Carter | `purchasing` | Purchase requests, cost and margin, recording the supplier reference |
-| Sophia Anderson | `quality_assurance` | The 7 quality checks; can and must reject a failing product |
-| Emma Williams | `digital_delivery` | Retrieving the activation code, preparing the delivery email |
-| James Wilson | `finance` | Reconciliation, verified income, costs, fees, profit |
+| Naif | `ceo` | Coordination, company-wide status, advising the administrator |
+| Afnan | `customer_operations` | Receiving orders, confirming details, keeping the customer informed |
+| Yasser | `supplier_research` | Supplier products, observed prices and stock, flagging price changes |
+| Salem | `purchasing` | Purchase requests, cost and margin, recording the supplier reference |
+| Azzouz | `quality_assurance` | The 7 quality checks; can and must reject a failing product |
+| Mohammed | `digital_delivery` | Retrieving the activation code, preparing the delivery email |
+| Khaled | `finance` | Reconciliation, verified income, costs, fees, profit |
 
 ### 9.2 The task kinds and the routing table
 
@@ -477,13 +477,16 @@ be answered. A `failed` inspection **blocks the delivery**.
 
 ### 11.4 Delivery
 
-`checkDeliveryConditions` requires **all** of:
+`checkDeliveryConditions` requires **all** of the following before `satisfied` is true:
 
 - the payment approval exists,
 - the purchase is confirmed (`executed`/`completed`/`confirmed`),
 - an activation code has been retrieved,
 - the latest inspection passed,
-- the delivery authorisation exists.
+- an attributed `delivery_authorization` approval exists,
+- the order is still in `DELIVERY_AUTHORIZED` or `DELIVERY_IN_PROGRESS`.
+
+`prepareDelivery` does not rely on `satisfied` alone. It refuses unless the approval row itself is approved with an actor and the order status is `DELIVERY_AUTHORIZED`, and it does that before creating a delivery or queueing an email. `queueEmail` and `recordDeliveryOutcome` check the authorisation again. This closed defect **D-17**: `satisfied` previously omitted the authorisation, so a caller with `deliveries.execute` could queue the code email with no human grant.
 
 `recordActivationCode` stores a code that came from the recorded purchase result. It is never
 invented, duplicates are refused, and the code is never written to the audit log.
@@ -583,3 +586,19 @@ This directory is shared between Cursor and Claude Code. Two things follow:
   the tooling.
 
 The project rules for Cursor live in `.cursor/rules/` and are set to `alwaysApply: true`.
+
+---
+
+## 16. Security handoff — 28 November 2026
+
+The API security remediation is accepted provisionally. Detail is in `HANDOFF.md` section 10.
+
+Protected API routes use `enforceApiPermission`. Missing sessions return **401**. A signed-in user without the permission returns **403**. Pages still redirect. `GET /api/health` no longer returns the administrator email or a raw database error.
+
+`X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy` and `Permissions-Policy` are set. HSTS is sent only when `NEXUS_ENABLE_HSTS=true`. Content-Security-Policy is not enforced.
+
+The DELIVERY role still holds both `deliveries.authorize` and `deliveries.execute`. Do not split that until the owner approves it.
+
+`prisma/dev.db` was not migrated. The unapplied migration `20261128143000_one_approved_gate` exists for the isolated test database only.
+
+The office frontend, `tests/office.test.ts`, and the office TypeScript errors belong to Claude Code. This handoff does not claim that the full suite or `tsc --noEmit` is clean.

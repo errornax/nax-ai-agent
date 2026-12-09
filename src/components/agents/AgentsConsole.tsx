@@ -7,6 +7,9 @@ import { StatusBadge } from "@/components/ui/StatusBadge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { useToast } from "@/components/ui/Toast";
 import { useAdminFetch } from "@/components/providers/useAdminFetch";
+import { useFormat } from "@/components/providers/useFormat";
+import { useI18n } from "@/components/providers/I18nProvider";
+import { employeeDisplayName } from "@/lib/employees/display-name";
 
 interface AgentRow {
   id: string;
@@ -37,6 +40,8 @@ export function AgentsConsole({
 }) {
   const router = useRouter();
   const { push } = useToast();
+  const format = useFormat();
+  const { locale, t } = useI18n();
   const adminFetch = useAdminFetch();
   const [running, setRunning] = useState(false);
 
@@ -55,23 +60,23 @@ export function AgentsConsole({
       if (!response.ok) {
         push({
           tone: "error",
-          title: "The orchestrator could not run",
-          description: payload.error ?? "Please try again.",
+          title: t("agents.orchestratorFailed"),
+          description: format.apiError(payload.error) ?? t("toast.tryAgain"),
         });
         return;
       }
 
       push({
         tone: "success",
-        title: payload.summary ?? "The orchestrator finished.",
+        title: payload.summary ?? t("agents.finished"),
         description: payload.blocked
-          ? `${payload.blocked} task(s) need attention.`
+          ? t("agents.blockedCount", { count: payload.blocked })
           : undefined,
       });
 
       router.refresh();
     } catch {
-      push({ tone: "error", title: "Could not reach the server" });
+      push({ tone: "error", title: t("approval.offline") });
     } finally {
       setRunning(false);
     }
@@ -82,10 +87,10 @@ export function AgentsConsole({
       <div className="nx-panel flex flex-wrap items-center justify-between gap-3 p-4">
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge tone={demoMode ? "warning" : "success"} dot>
-            {demoMode ? "DEMO MODE" : "Live model"}
+            {demoMode ? t("settings.demo") : t("settings.live")}
           </StatusBadge>
           <StatusBadge tone={orchestratorEnabled ? "success" : "neutral"} dot>
-            {orchestratorEnabled ? "Orchestrator on" : "Orchestrator off"}
+            {orchestratorEnabled ? t("agents.orchestratorOn") : t("agents.orchestratorOff")}
           </StatusBadge>
         </div>
 
@@ -97,19 +102,17 @@ export function AgentsConsole({
           disabled={!orchestratorEnabled}
           onClick={runOrchestrator}
         >
-          Run orchestrator now
+          {t("agents.run")}
         </Button>
       </div>
 
       {demoMode && (
         <div className="nx-panel border-[var(--nx-warning-border)] p-4">
           <p className="text-[0.8125rem] font-medium text-[var(--nx-warning)]">
-            The agents are running on the deterministic local reasoner.
+            {t("agents.demoTitle")}
           </p>
           <p className="mt-1 text-xs leading-relaxed text-[var(--nx-text-secondary)]">
-            No model provider is configured, so no language model is being called. The agents
-            still plan and explain, and every action they suggest still needs a person to
-            perform it. Configure a provider in Settings → AI to enable real model calls.
+            {t("agents.demoBody")}
           </p>
         </div>
       )}
@@ -117,8 +120,8 @@ export function AgentsConsole({
       {agents.length === 0 ? (
         <section className="nx-panel">
           <EmptyState
-            title="No agents registered"
-            description="The seeded employees will appear here."
+            title={t("empty.agents.title")}
+            description={t("empty.agents.description")}
           />
         </section>
       ) : (
@@ -128,7 +131,7 @@ export function AgentsConsole({
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <h3 className="truncate text-sm font-semibold text-[var(--nx-text)]">
-                    {agent.name}
+                    {employeeDisplayName(agent.role, locale, agent.name)}
                   </h3>
                   <p className="truncate text-xs text-[var(--nx-text-muted)]">{agent.title}</p>
                 </div>
@@ -148,21 +151,21 @@ export function AgentsConsole({
 
               <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-[var(--nx-border-subtle)] pt-4 text-xs">
                 <div>
-                  <dt className="text-[var(--nx-text-subtle)]">Tasks</dt>
+                  <dt className="text-[var(--nx-text-subtle)]">{t("common.tasks")}</dt>
                   <dd className="mt-0.5 tabular-nums text-[var(--nx-text-secondary)]">
                     {agent.taskCount}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[var(--nx-text-subtle)]">Messages</dt>
+                  <dt className="text-[var(--nx-text-subtle)]">{t("common.messages")}</dt>
                   <dd className="mt-0.5 tabular-nums text-[var(--nx-text-secondary)]">
                     {agent.messageCount}
                   </dd>
                 </div>
                 <div className="col-span-2">
-                  <dt className="text-[var(--nx-text-subtle)]">Current task</dt>
+                  <dt className="text-[var(--nx-text-subtle)]">{t("employees.currentTask")}</dt>
                   <dd className="mt-0.5 text-[var(--nx-text-secondary)]">
-                    {agent.currentTask ?? "Idle — awaiting an assignment."}
+                    {agent.currentTask ?? t("agents.idleLong")}
                   </dd>
                 </div>
               </dl>

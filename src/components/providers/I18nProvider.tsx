@@ -9,59 +9,70 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useRouter } from "next/navigation";
 import {
-  catalogues,
-  LOCALE_DIRECTION,
-  type Locale,
-  type TranslationKey,
-} from "@/lib/i18n/translations";
+  DEFAULT_LOCALE,
+  localeStorageKey,
+  readLocaleCookie,
+  serializeLocaleCookie,
+  translate,
+  type TranslationValues,
+} from "@/lib/i18n/locale";
+import { LOCALE_DIRECTION, type Locale, type TranslationKey } from "@/lib/i18n/translations";
 
 interface I18nContextValue {
   locale: Locale;
   direction: "ltr" | "rtl";
   setLocale: (locale: Locale) => void;
-  t: (key: TranslationKey) => string;
+  t: (key: TranslationKey, values?: TranslationValues) => string;
 }
 
 const I18nContext = createContext<I18nContextValue | null>(null);
 
-const LOCALE_KEY = "nexus.locale";
-
 export function I18nProvider({
   children,
-  initialLocale = "en",
+  initialLocale = DEFAULT_LOCALE,
 }: {
   children: ReactNode;
   initialLocale?: Locale;
 }) {
+  const router = useRouter();
   const [locale, setLocaleState] = useState<Locale>(initialLocale);
 
-  useEffect(() => {
-    const stored = window.localStorage.getItem(LOCALE_KEY);
-    if (stored === "en" || stored === "ar") {
-      setLocaleState(stored);
-    }
-  }, []);
+  const setLocale = useCallback(
+    (next: Locale) => {
+      setLocaleState(next);
+      window.localStorage.setItem(localeStorageKey(), next);
+      const secure = window.location.protocol === "https:";
+      document.cookie = serializeLocaleCookie(next, secure);
+      router.refresh();
+    },
+    [router],
+  );
 
-  /**
-   * Direction is set on the document root so that the whole tree inherits it.
-   * The layout uses logical CSS properties (`ms-`, `me-`, `start-`, `end-`,
-   * `text-start`), so a direction change re-flows the UI without any
-   * component needing direction-specific variants.
-   */
+  // A preference saved before the cookie existed is adopted once. When the
+  // cookie is already present, the server render is the source of truth.
   useEffect(() => {
-    const direction = LOCALE_DIRECTION[locale];
+    const stored = window.localStorage.getItem(localeStorageKey());
+    const cookie = readLocaleCookie(document.cookie);
+
+    if (!cookie && (stored === "en" || stored === "ar") && stored !== locale) {
+      setLocale(stored);
+      return;
+    }
+
+    window.localStorage.setItem(localeStorageKey(), locale);
+  }, [locale, setLocale]);
+
+  // The server sets lang and dir on the first response. This keeps them
+  // aligned when the visitor switches language without a full reload.
+  useEffect(() => {
     document.documentElement.lang = locale;
-    document.documentElement.dir = direction;
+    document.documentElement.dir = LOCALE_DIRECTION[locale];
   }, [locale]);
 
-  const setLocale = useCallback((next: Locale) => {
-    setLocaleState(next);
-    window.localStorage.setItem(LOCALE_KEY, next);
-  }, []);
-
   const t = useCallback(
-    (key: TranslationKey) => catalogues[locale][key] ?? catalogues.en[key] ?? key,
+    (key: TranslationKey, values?: TranslationValues) => translate(locale, key, values),
     [locale],
   );
 
@@ -80,6 +91,6 @@ export function useI18n(): I18nContextValue {
 }
 
 /** Convenience hook for components that only need the translate function. */
-export function useTranslation(): (key: TranslationKey) => string {
+export function useTranslation(): (key: TranslationKey, values?: TranslationValues) => string {
   return useI18n().t;
 }

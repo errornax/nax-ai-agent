@@ -1,6 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
+import { useTranslation } from "@/components/providers/I18nProvider";
 
 export interface ChartDatum {
   label: string;
@@ -27,15 +28,17 @@ export function BarChart({
   data,
   height = 180,
   formatValue = (value) => String(value),
-  emptyMessage = "No data to display.",
+  emptyMessage,
 }: BarChartProps) {
+  const t = useTranslation();
+  const message = emptyMessage ?? t("chart.empty");
   if (data.length === 0) {
     return (
       <div
         className="grid place-items-center rounded-[10px] border border-dashed border-[var(--nx-border-strong)] text-[0.8125rem] text-[var(--nx-text-muted)]"
         style={{ height }}
       >
-        {emptyMessage}
+        {message}
       </div>
     );
   }

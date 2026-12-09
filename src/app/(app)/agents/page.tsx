@@ -1,4 +1,6 @@
+import { employeeDisplayName } from "@/lib/employees/display-name";
 import { prisma } from "@/lib/prisma";
+import { getCopy } from "@/lib/i18n/copy";
 import { requirePermission } from "@/modules/auth/guards";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { AgentsConsole } from "@/components/agents/AgentsConsole";
@@ -18,6 +20,7 @@ export const dynamic = "force-dynamic";
  */
 export default async function AgentsPage() {
   await requirePermission("agents.view");
+  const { locale, t } = await getCopy();
 
   const [employees, tasks, messages, settings] = await Promise.all([
     prisma.employee.findMany({
@@ -34,7 +37,7 @@ export default async function AgentsPage() {
 
   const agents = employees.map((employee) => ({
     id: employee.id,
-    name: employee.name,
+    name: employeeDisplayName(employee.role, locale, employee.name),
     role: employee.role,
     title: employee.title,
     agentStatus: employee.agentStatus,
@@ -48,7 +51,9 @@ export default async function AgentsPage() {
     title: task.title,
     status: task.status,
     priority: task.priority,
-    employee: task.employee?.name ?? null,
+    employee: task.employee
+      ? employeeDisplayName(task.employee.role, locale, task.employee.name)
+      : null,
     orderReference: task.order?.reference ?? null,
     createdAt: task.createdAt.toISOString(),
     completedAt: task.completedAt?.toISOString() ?? null,
@@ -56,9 +61,13 @@ export default async function AgentsPage() {
 
   const messageRows = messages.map((message) => ({
     id: message.id,
-    sender: message.sender.name,
+    sender: employeeDisplayName(message.sender.role, locale, message.sender.name),
     senderRole: message.sender.role,
-    recipient: message.recipient?.name ?? (message.recipientKind === "broadcast" ? "Everyone" : "—"),
+    recipient: message.recipient
+      ? employeeDisplayName(message.recipient.role, locale, message.recipient.name)
+      : message.recipientKind === "broadcast"
+        ? "Everyone"
+        : "—",
     kind: message.kind,
     body: message.body,
     orderReference: message.order?.reference ?? null,
@@ -68,9 +77,9 @@ export default async function AgentsPage() {
   return (
     <div>
       <PageHeader
-        title="AI Employees"
-        description="The agents, their task queue and their real conversations."
-        breadcrumbs={[{ label: "Agents" }]}
+        title={t("page.agents.title")}
+        description={t("page.agents.subtitle")}
+        breadcrumbs={[{ label: t("nav.agents") }]}
         actions={
           <span className="nexus-badge text-[var(--nx-text-muted)]">
             {agents.length} agents · {tasks.length} recent tasks

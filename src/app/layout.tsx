@@ -1,15 +1,21 @@
 import type { Metadata, Viewport } from "next";
+import { cookies } from "next/headers";
 import { AppProviders } from "@/components/providers/AppProviders";
+import { arabicFont } from "@/lib/i18n/font";
+import { getCopy } from "@/lib/i18n/copy";
+import { documentLocale, LOCALE_COOKIE_NAME } from "@/lib/i18n/locale";
 import "./globals.css";
 
-export const metadata: Metadata = {
-  title: {
-    default: "NEXUS AI Corporation",
-    template: "%s · NEXUS AI",
-  },
-  description:
-    "NEXUS AI Corporation — AI-powered digital products company: virtual 3D office, AI employees, storefront, procurement and finance workflows.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getCopy();
+  return {
+    title: {
+      default: t("meta.appTitle"),
+      template: `%s · ${t("meta.brand")}`,
+    },
+    description: t("meta.appDescription"),
+  };
+}
 
 export const viewport: Viewport = {
   themeColor: [
@@ -26,11 +32,14 @@ export const dynamic = "force-dynamic";
  * The authenticated application shell lives in the `(app)` route group, so
  * the login and setup pages render without the sidebar.
  */
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const store = await cookies();
+  const { lang, dir } = documentLocale(store.get(LOCALE_COOKIE_NAME)?.value);
+
   return (
-    <html lang="en" dir="ltr" suppressHydrationWarning>
+    <html lang={lang} dir={dir} className={arabicFont.variable} suppressHydrationWarning>
       <body className="min-h-screen antialiased">
-        <AppProviders>{children}</AppProviders>
+        <AppProviders initialLocale={lang}>{children}</AppProviders>
       </body>
     </html>
   );

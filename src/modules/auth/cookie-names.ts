@@ -8,5 +8,7 @@
 
 export const SESSION_COOKIE_NAME = "nexus_session";
 export const CSRF_COOKIE_NAME = "nexus_csrf";
+/** Pre-login double-submit cookie. Distinct from the session CSRF cookie. */
+export const LOGIN_CSRF_COOKIE_NAME = "nexus_login_csrf";
 export const SESSION_HEADER_NAME = "x-nexus-session";
 export const CSRF_HEADER_NAME = "x-nexus-csrf";

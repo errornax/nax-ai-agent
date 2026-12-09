@@ -4,15 +4,19 @@ import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { useTranslation } from "@/components/providers/I18nProvider";
 
 export function TrackOrderForm({
   defaultReference,
   defaultCode,
+  action = "/storefront/track",
 }: {
   defaultReference: string;
   defaultCode: string;
+  action?: string;
 }) {
   const router = useRouter();
+  const t = useTranslation();
   const [reference, setReference] = useState(defaultReference);
   const [code, setCode] = useState(defaultCode);
 
@@ -23,13 +27,13 @@ export function TrackOrderForm({
     if (reference.trim()) params.set("ref", reference.trim());
     if (code.trim()) params.set("code", code.trim().toUpperCase());
 
-    router.push(`/storefront/track?${params.toString()}`);
+    router.push(`${action}?${params.toString()}`);
   }
 
   return (
     <form onSubmit={handleSubmit} className="nx-panel space-y-4 p-5" noValidate>
       <Input
-        label="Order number"
+        label={t("common.orderNumber")}
         required
         dir="ltr"
         value={reference}
@@ -38,17 +42,17 @@ export function TrackOrderForm({
       />
 
       <Input
-        label="Tracking reference"
+        label={t("common.trackingReference")}
         required
         dir="ltr"
         value={code}
         onChange={(event) => setCode(event.target.value)}
         placeholder="ABCD-1234"
-        hint="Shown on your order confirmation."
+        hint={t("store.track.subtitle")}
       />
 
       <Button type="submit" variant="primary" fullWidth>
-        Find my order
+        {t("store.track.submit")}
       </Button>
     </form>
   );

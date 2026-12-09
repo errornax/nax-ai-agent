@@ -1,17 +1,27 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import {
+  marginPercent,
+  moneyIsNegative,
+  moneyIsZero,
+  mulMoney,
+  subMoney,
+  sumMoney,
+} from "@/lib/money";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { useToast } from "@/components/ui/Toast";
 import { useAdminFetch } from "@/components/providers/useAdminFetch";
+import { useFormat } from "@/components/providers/useFormat";
+import { useTranslation } from "@/components/providers/I18nProvider";
 
 interface CandidateOrder {
   id: string;
   reference: string;
-  totalAmount: number;
+  totalAmount: string;
   currency: string;
   customerName: string;
   items: Array<{
@@ -19,7 +29,7 @@ interface CandidateOrder {
     productId: string | null;
     name: string;
     quantity: number;
-    unitPrice: number;
+    unitPrice: string;
   }>;
 }
 
@@ -28,7 +38,7 @@ interface SupplierProduct {
   name: string;
   sku: string;
   externalProductId: string;
-  latestPrice: number;
+  latestPrice: string;
   currency: string;
 }
 
@@ -51,7 +61,9 @@ export function PurchaseRequestForm({
 }) {
   const router = useRouter();
   const { push } = useToast();
+  const { apiError, percent } = useFormat();
   const adminFetch = useAdminFetch();
+  const t = useTranslation();
 
   const [orderId, setOrderId] = useState(orders[0]?.id ?? "");
   const [productId, setProductId] = useState(products[0]?.productId ?? "");
@@ -68,20 +80,19 @@ export function PurchaseRequestForm({
 
   // The revenue is what the customer paid for the matching items.
   const revenue = useMemo(() => {
-    if (!order) return 0;
+    if (!order) return "0.00";
     const matching = order.items.filter(
       (item) => !product || item.productId === product.productId,
     );
-    const total = matching.reduce(
-      (sum, item) => sum + item.unitPrice * item.quantity,
-      0,
-    );
-    return total || order.totalAmount;
+    const total = sumMoney(matching.map((item) => mulMoney(item.unitPrice, item.quantity)));
+    return moneyIsZero(total) ? order.totalAmount : total;
   }, [order, product]);
 
-  const totalCost = (Number(unitCost) || 0) * (Number(quantity) || 0);
-  const profit = revenue - totalCost;
-  const margin = revenue > 0 ? (profit / revenue) * 100 : 0;
+  const quantityValue = Number(quantity);
+  const totalCost =
+    Number.isInteger(quantityValue) && quantityValue > 0 ? mulMoney(unitCost || 0, quantityValue) : "0.00";
+  const profit = subMoney(revenue, totalCost);
+  const margin = marginPercent(profit, revenue);
 
   function selectProduct(value: string) {
     setProductId(value);
@@ -116,22 +127,22 @@ export function PurchaseRequestForm({
       if (!response.ok) {
         push({
           tone: "error",
-          title: "The purchase request was not raised",
-          description: payload.error ?? "Please try again.",
+          title: t("purchase.raiseFailed"),
+          description: apiError(payload.error) ?? t("toast.tryAgain"),
         });
         return;
       }
 
       push({
         tone: "success",
-        title: "The purchase request was raised",
-        description: "It now waits for an administrator's approval.",
+        title: t("purchase.raised"),
+        description: t("purchase.raisedBody"),
       });
 
       setRationale("");
       router.refresh();
     } catch {
-      push({ tone: "error", title: "Could not reach the server" });
+      push({ tone: "error", title: t("approval.offline") });
     } finally {
       setSubmitting(false);
     }
@@ -145,10 +156,10 @@ export function PurchaseRequestForm({
     <section className="nx-panel overflow-hidden">
       <div className="border-b border-[var(--nx-border)] px-4 py-3">
         <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">
-          Raise a purchase request
+          {t("purchase.raiseTitle")}
         </h2>
         <p className="mt-0.5 text-[0.6875rem] text-[var(--nx-text-muted)]">
-          Raising a request does not buy anything. It waits for an administrator&apos;s approval.
+          {t("purchase.raiseBody")}
         </p>
       </div>
 
@@ -159,7 +170,7 @@ export function PurchaseRequestForm({
               htmlFor="pr-order"
               className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
             >
-              Customer order
+              {t("purchase.customerOrder")}
             </label>
             <Select
               id="pr-order"
@@ -178,7 +189,7 @@ export function PurchaseRequestForm({
               htmlFor="pr-product"
               className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
             >
-              Supplier product
+              {t("purchase.supplierProduct")}
             </label>
             <Select
               id="pr-product"
@@ -197,7 +208,7 @@ export function PurchaseRequestForm({
               htmlFor="pr-external-id"
               className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
             >
-              Supplier product ID
+              {t("supplier.productId")}
             </label>
             <Input
               id="pr-external-id"
@@ -214,7 +225,7 @@ export function PurchaseRequestForm({
               htmlFor="pr-quantity"
               className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
             >
-              Quantity
+              {t("common.quantity")}
             </label>
             <Input
               id="pr-quantity"
@@ -232,7 +243,7 @@ export function PurchaseRequestForm({
               htmlFor="pr-cost"
               className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
             >
-              Supplier unit cost
+              {t("purchase.unitCost")}
             </label>
             <Input
               id="pr-cost"
@@ -251,14 +262,14 @@ export function PurchaseRequestForm({
               htmlFor="pr-rationale"
               className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
             >
-              Rationale
+              {t("purchase.rationaleLabel")}
             </label>
             <Input
               id="pr-rationale"
               type="text"
               value={rationale}
               onChange={(event) => setRationale(event.target.value)}
-              placeholder="Why this product and price"
+              placeholder={t("purchase.rationale")}
               className="mt-1.5"
             />
           </div>
@@ -266,29 +277,29 @@ export function PurchaseRequestForm({
 
         {/* The costing summary, so the margin is visible before raising it. */}
         <dl className="mt-5 grid gap-px overflow-hidden rounded-[9px] bg-[var(--nx-border-subtle)] sm:grid-cols-4">
-          <Summary label="Revenue" value={revenue} currency={order?.currency ?? "SAR"} />
-          <Summary label="Total cost" value={totalCost} currency={order?.currency ?? "SAR"} />
+          <Summary label={t("purchase.revenue")} value={revenue} currency={order?.currency ?? "SAR"} />
+          <Summary label={t("purchase.totalCost")} value={totalCost} currency={order?.currency ?? "SAR"} />
           <Summary
-            label="Expected profit"
+            label={t("purchase.expectedProfit")}
             value={profit}
             currency={order?.currency ?? "SAR"}
-            tone={profit < 0 ? "error" : undefined}
+            tone={moneyIsNegative(profit) ? "error" : undefined}
           />
           <div className="bg-[var(--nx-surface)] px-4 py-3">
-            <dt className="nx-eyebrow">Margin</dt>
+            <dt className="nx-eyebrow">{t("common.margin")}</dt>
             <dd
               className={`mt-1 text-sm font-semibold tabular-nums ${
-                margin < 0 ? "text-[var(--nx-error)]" : "text-[var(--nx-text)]"
+                moneyIsNegative(margin) ? "text-[var(--nx-error)]" : "text-[var(--nx-text)]"
               }`}
             >
-              {margin.toFixed(1)}%
+              {percent(margin)}
             </dd>
           </div>
         </dl>
 
         <div className="mt-4 flex justify-end">
           <Button type="submit" variant="primary" loading={submitting}>
-            Raise purchase request
+            {t("purchase.raise")}
           </Button>
         </div>
       </form>
@@ -303,10 +314,12 @@ function Summary({
   tone,
 }: {
   label: string;
-  value: number;
+  value: string;
   currency: string;
   tone?: "error";
 }) {
+  const { money } = useFormat();
+
   return (
     <div className="bg-[var(--nx-surface)] px-4 py-3">
       <dt className="nx-eyebrow">{label}</dt>
@@ -315,7 +328,7 @@ function Summary({
           tone === "error" ? "text-[var(--nx-error)]" : "text-[var(--nx-text)]"
         }`}
       >
-        {value.toFixed(2)} {currency}
+        {money(value, currency)}
       </dd>
     </div>
   );

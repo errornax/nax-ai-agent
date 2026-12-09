@@ -1,9 +1,11 @@
 "use client";
 
 import { useMemo } from "react";
+import { useFormat } from "@/components/providers/useFormat";
+import { useI18n } from "@/components/providers/I18nProvider";
+import { orderStatusLabel } from "@/lib/i18n/labels";
 import {
   HAPPY_PATH,
-  STATUS_LABELS,
   isFailureStatus,
   type OrderStatus,
 } from "@/lib/workflow/order-state-machine";
@@ -23,6 +25,8 @@ export function OrderTimeline({
   status: string;
   audit: AuditRecord[];
 }) {
+  const { dateTime } = useFormat();
+  const { locale, t } = useI18n();
   const currentIndex = useMemo(() => HAPPY_PATH.indexOf(status as OrderStatus), [status]);
   const failed = isFailureStatus(status);
 
@@ -52,16 +56,14 @@ export function OrderTimeline({
     <div className="space-y-6">
       {/* Path */}
       <div>
-        <p className="nx-eyebrow mb-3">Workflow progress</p>
+        <p className="nx-eyebrow mb-3">{t("orders.workflow")}</p>
 
         {failed ? (
           <div className="rounded-[9px] border border-[var(--nx-error-border)] bg-[var(--nx-error-muted)] px-3.5 py-3">
             <p className="text-[0.8125rem] font-medium text-[var(--nx-error)]">
-              {STATUS_LABELS[status as OrderStatus] ?? status}
+              {orderStatusLabel(locale, status)}
             </p>
-            <p className="mt-1 text-xs text-[var(--nx-text-secondary)]">
-              This order left the standard path. It may be retried, refunded or cancelled.
-            </p>
+            <p className="mt-1 text-xs text-[var(--nx-text-secondary)]">{t("orders.leftPath")}</p>
           </div>
         ) : (
           <ol className="space-y-0">
@@ -100,9 +102,11 @@ export function OrderTimeline({
                           : "text-[var(--nx-text-subtle)]"
                     }`}
                   >
-                    {STATUS_LABELS[step]}
+                    {orderStatusLabel(locale, step)}
                     {current && (
-                      <span className="ms-2 text-[0.6875rem] text-[var(--nx-accent)]">current</span>
+                      <span className="ms-2 text-[0.6875rem] text-[var(--nx-accent)]">
+                        {t("store.timeline.current")}
+                      </span>
                     )}
                   </p>
                 </li>
@@ -115,17 +119,17 @@ export function OrderTimeline({
       {/* Recorded transitions */}
       {transitions.length > 0 && (
         <div>
-          <p className="nx-eyebrow mb-3">Recorded transitions</p>
+          <p className="nx-eyebrow mb-3">{t("orders.transitions")}</p>
           <ul className="space-y-1.5">
             {transitions.map((transition) => (
               <li key={transition.id} className="flex items-center gap-2 text-xs">
-                <span className="font-mono text-[var(--nx-text-muted)]">{transition.from}</span>
-                <span className="text-[var(--nx-text-subtle)]" aria-hidden>
+                <span className="text-[var(--nx-text-muted)]">{orderStatusLabel(locale, transition.from)}</span>
+                <span className="inline-block text-[var(--nx-text-subtle)] rtl:rotate-180" aria-hidden>
                   →
                 </span>
-                <span className="font-mono text-[var(--nx-accent)]">{transition.to}</span>
+                <span className="text-[var(--nx-accent)]">{orderStatusLabel(locale, transition.to)}</span>
                 <span className="ms-auto text-[var(--nx-text-subtle)]">
-                  {new Date(transition.at).toLocaleString()}
+                  {dateTime(transition.at)}
                 </span>
               </li>
             ))}
@@ -136,13 +140,13 @@ export function OrderTimeline({
       {/* Other events */}
       {otherEvents.length > 0 && (
         <div>
-          <p className="nx-eyebrow mb-3">Other activity</p>
+          <p className="nx-eyebrow mb-3">{t("orders.otherActivity")}</p>
           <ul className="space-y-1.5">
             {otherEvents.map((event) => (
               <li key={event.id} className="flex items-center gap-2 text-xs">
                 <span className="font-mono text-[var(--nx-text-secondary)]">{event.action}</span>
                 <span className="ms-auto text-[var(--nx-text-subtle)]">
-                  {new Date(event.createdAt).toLocaleString()}
+                  {dateTime(event.createdAt)}
                 </span>
               </li>
             ))}

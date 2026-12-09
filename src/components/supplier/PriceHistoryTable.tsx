@@ -1,3 +1,7 @@
+import type { MoneyLike } from "@/lib/money";
+import { formatDateTime, formatMoney } from "@/lib/i18n/format";
+import { getCopy } from "@/lib/i18n/copy";
+import { stockStatusLabel } from "@/lib/i18n/labels";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { EmptyState } from "@/components/ui/EmptyState";
 
@@ -5,7 +9,7 @@ interface SnapshotRow {
   id: string;
   externalProductId: string;
   productName: string;
-  price: number;
+  price: MoneyLike;
   currency: string;
   stockStatus: string;
   source: string;
@@ -19,13 +23,14 @@ interface SnapshotRow {
  * Every row is a capture that an operator actually made. The last recorded
  * price is the current known price.
  */
-export function PriceHistoryTable({ snapshots }: { snapshots: SnapshotRow[] }) {
+export async function PriceHistoryTable({ snapshots }: { snapshots: SnapshotRow[] }) {
+  const { locale, t } = await getCopy();
   if (snapshots.length === 0) {
     return (
       <section className="nx-panel">
         <EmptyState
-          title="No captures recorded"
-          description="Record what you see on the supplier storefront to build the price history."
+          title={t("empty.captures.title")}
+          description={t("empty.captures.description")}
         />
       </section>
     );
@@ -46,12 +51,12 @@ export function PriceHistoryTable({ snapshots }: { snapshots: SnapshotRow[] }) {
         <table className="w-full text-[0.8125rem]">
           <thead>
             <tr className="border-b border-[var(--nx-border)] text-xs text-[var(--nx-text-muted)]">
-              <th className="px-4 py-2.5 text-start font-medium">Product</th>
-              <th className="px-4 py-2.5 text-start font-medium">Supplier ID</th>
-              <th className="px-4 py-2.5 text-end font-medium">Price</th>
-              <th className="px-4 py-2.5 text-start font-medium">Stock</th>
-              <th className="px-4 py-2.5 text-start font-medium">Source</th>
-              <th className="px-4 py-2.5 text-start font-medium">Checked</th>
+              <th className="px-4 py-2.5 text-start font-medium">{t("common.product")}</th>
+              <th className="px-4 py-2.5 text-start font-medium">{t("common.supplierId")}</th>
+              <th className="px-4 py-2.5 text-end font-medium">{t("common.amount")}</th>
+              <th className="px-4 py-2.5 text-start font-medium">{t("common.stock")}</th>
+              <th className="px-4 py-2.5 text-start font-medium">{t("common.source")}</th>
+              <th className="px-4 py-2.5 text-start font-medium">{t("common.checked")}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[var(--nx-border-subtle)]">
@@ -62,7 +67,7 @@ export function PriceHistoryTable({ snapshots }: { snapshots: SnapshotRow[] }) {
                   {snapshot.externalProductId}
                 </td>
                 <td className="px-4 py-2.5 text-end tabular-nums text-[var(--nx-text)]">
-                  {snapshot.price.toFixed(2)} {snapshot.currency}
+                  {formatMoney(locale, snapshot.price, snapshot.currency)}
                 </td>
                 <td className="px-4 py-2.5">
                   <StatusBadge
@@ -75,15 +80,17 @@ export function PriceHistoryTable({ snapshots }: { snapshots: SnapshotRow[] }) {
                     }
                     dot
                   >
-                    {snapshot.stockStatus.replace(/_/g, " ")}
+                    {stockStatusLabel(locale, snapshot.stockStatus)}
                   </StatusBadge>
                 </td>
                 <td className="px-4 py-2.5 text-[var(--nx-text-muted)]">
-                  {snapshot.source.replace(/_/g, " ")}
+                  {snapshot.source === "manual_assisted"
+                    ? t("supplier.source.manual_assisted")
+                    : snapshot.source}
                 </td>
                 <td className="px-4 py-2.5">
                   <span className="block text-[var(--nx-text-secondary)]">
-                    {new Date(snapshot.checkedAt).toLocaleString()}
+                    {formatDateTime(locale, snapshot.checkedAt)}
                   </span>
                   <span className="mt-0.5 block text-[0.6875rem] text-[var(--nx-text-subtle)]">
                     by {snapshot.checkedBy}

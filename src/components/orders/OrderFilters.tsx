@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
+import { useTranslation } from "@/components/providers/I18nProvider";
 
 interface StatusOption {
   value: string;
@@ -17,6 +18,7 @@ interface StatusOption {
  */
 export function OrderFilters({ statuses }: { statuses: StatusOption[] }) {
   const router = useRouter();
+  const t = useTranslation();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
 
@@ -33,15 +35,15 @@ export function OrderFilters({ statuses }: { statuses: StatusOption[] }) {
       <Input
         value={query}
         onChange={(event) => setQuery(event.target.value)}
-        placeholder="Search by reference, customer or email…"
-        aria-label="Search orders"
+        placeholder={t("orders.search")}
+        aria-label={t("orders.searchLabel")}
         className="max-w-sm"
       />
       <Select
         value={status}
         onChange={(event) => setStatus(event.target.value)}
-        aria-label="Filter by stage"
-        options={[{ value: "", label: "All stages" }, ...statuses]}
+        aria-label={t("orders.filterStage")}
+        options={[{ value: "", label: t("filters.allStages") }, ...statuses]}
         className="max-w-56"
       />
       <Button type="submit" variant="secondary">

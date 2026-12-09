@@ -12,13 +12,21 @@
  * proposals. It never writes to the database.
  */
 
+import {
+  compareMoney,
+  marginPercent,
+  moneyDiffersByMoreThan,
+  moneyDifference,
+  moneyIsZero,
+  type MoneyLike,
+} from "@/lib/money";
 import type { TransactionStatus } from "./payment-verification";
 
 export interface ReconciliationTransaction {
   id: string;
   transactionReference?: string | null;
   accountIdentifier?: string | null;
-  amount: number;
+  amount: MoneyLike;
   currency: string;
   direction: string;
   valueDate?: Date | null;
@@ -34,7 +42,7 @@ export interface ReconciliationCandidate {
   orderId: string;
   orderReference: string;
   /** The amount we expect to receive. */
-  expectedAmount: number;
+  expectedAmount: MoneyLike;
   currency: string;
   /** The transfer reference the customer quoted. */
   transferReference?: string | null;
@@ -105,8 +113,7 @@ function scoreCandidate(
   }
 
   // Amount: the strongest signal, but never sufficient on its own.
-  const amountDelta = Math.abs(transaction.amount - candidate.expectedAmount);
-  if (amountDelta > AMOUNT_TOLERANCE) {
+  if (moneyDiffersByMoreThan(transaction.amount, candidate.expectedAmount, AMOUNT_TOLERANCE)) {
     return null;
   }
 
@@ -331,7 +338,7 @@ export function isDuplicateTransaction(
   const sameValue = existing.some(
     (other) =>
       other.id !== transaction.id &&
-      other.amount === transaction.amount &&
+      compareMoney(other.amount, transaction.amount) === 0 &&
       other.currency === transaction.currency &&
       other.direction === transaction.direction &&
       other.valueDate?.getTime() === transaction.valueDate?.getTime() &&
@@ -346,14 +353,14 @@ export function isDuplicateTransaction(
  * Returns null when they agree.
  */
 export function detectMismatch(
-  receivedAmount: number,
-  expectedAmount: number,
-): { mismatch: boolean; delta: number; percent: number } {
-  const delta = receivedAmount - expectedAmount;
-  const percent = expectedAmount === 0 ? 0 : (delta / expectedAmount) * 100;
+  receivedAmount: MoneyLike,
+  expectedAmount: MoneyLike,
+): { mismatch: boolean; delta: string; percent: string } {
+  const delta = moneyDifference(receivedAmount, expectedAmount);
+  const percent = moneyIsZero(expectedAmount) ? marginPercent(0, 1) : marginPercent(delta, expectedAmount);
 
   return {
-    mismatch: Math.abs(delta) > AMOUNT_TOLERANCE,
+    mismatch: moneyDiffersByMoreThan(receivedAmount, expectedAmount, AMOUNT_TOLERANCE),
     delta,
     percent,
   };

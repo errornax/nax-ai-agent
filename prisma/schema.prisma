@@ -1,9 +1,10 @@
 // NEXUS AI CORPORATION — data model
 //
 // Design notes:
-// - The SQLite connector does not support native enums. All state fields are
-//   stored as String and constrained by the transition tables + Zod schemas in
-//   src/lib/workflow/*. This keeps the database portable to Postgres later.
+// - Status fields are strings, constrained by the transition tables and Zod
+//   schemas in src/lib/workflow/*. PostgreSQL enums are not used.
+// - Monetary amounts are Decimal(14, 2). marginPercent and changePercent are
+//   Decimal(7, 4). Office coordinates stay Float.
 // - Every business mutation must be written to AuditLog (rule 14).
 // - ActivationCode rows are only created by a real supplier retrieval action
 //   (rule 10) — never seeded with invented values.
@@ -16,8 +17,9 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 // ---------------------------------------------------------------------------
@@ -53,6 +55,7 @@ model User {
   role     Role      @relation(fields: [roleId], references: [id], onDelete: Restrict)
   employee Employee? @relation(fields: [employeeId], references: [id], onDelete: SetNull)
   sessions Session[]
+  ownerConversations Conversation[]
 
   @@index([roleId])
   @@index([employeeId])
@@ -136,6 +139,7 @@ model Employee {
   tasks        Task[]        @relation("TaskAssignee")
   messagesSent AgentMessage[] @relation("MessageSender")
   messagesReceived AgentMessage[] @relation("MessageRecipient")
+  ceoConversations Conversation[]
   approvals    Approval[]    @relation("ApprovalActor")
   auditLogs    AuditLog[]    @relation("AuditActor")
   workstations Workstation[]
@@ -150,6 +154,8 @@ model Employee {
   emailDispatches EmailDispatch[] @relation("EmailSender")
   transactionReviews BankTransaction[] @relation("TransactionReviewer")
   statementImports ImportBatch[] @relation("BatchImporter")
+  handoffsPrepared SubscriptionHandoff[] @relation("HandoffPreparer")
+  handoffsDelivered SubscriptionHandoff[] @relation("HandoffDeliverer")
 
   @@index([role])
 }
@@ -220,6 +226,45 @@ model AgentMessage {
   @@index([orderId])
 }
 
+/// A private conversation between the configured company owner and the CEO
+/// employee. This is not an AgentMessage thread.
+model Conversation {
+  id          String   @id @default(cuid())
+  ownerUserId String
+  employeeId  String
+  title       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  owner    User                  @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  employee Employee              @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  messages ConversationMessage[]
+
+  @@index([ownerUserId])
+}
+
+/// One turn in an owner conversation.
+///
+/// authorKind and executionStatus are strings, matching the rest of this
+/// schema. SQLite has no native enums; the service rejects values outside
+/// its fixed lists.
+model ConversationMessage {
+  id                String   @id @default(cuid())
+  conversationId    String
+  authorKind        String
+  body              String
+  executionMode     String?
+  provider          String?
+  model             String?
+  providerContacted Boolean  @default(false)
+  executionStatus   String?
+  createdAt         DateTime @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+}
+
 // ---------------------------------------------------------------------------
 // Customers and orders
 // ---------------------------------------------------------------------------
@@ -249,13 +294,13 @@ model Order {
   customerId  String
   status      String   @default("NEW_ORDER") // enum OrderStatus
   currency    String   @default("SAR")
-  totalAmount Float
+  totalAmount Decimal @db.Decimal(14, 2)
   notes       String?
   /// Notes visible only to staff, never shown to the customer.
   internalNotes String?
   /// The amount we expect to receive, recorded at order time. Used to detect
   /// a mismatch against what actually arrived.
-  expectedAmount Float?
+  expectedAmount Decimal? @db.Decimal(14, 2)
   /// Whether this order has already been accounted for in the ledger.
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -275,11 +320,13 @@ model Order {
   ledger   LedgerEntry[]
   fees     Fee[]
   receipts PaymentReceipt[]
+  handoff SubscriptionHandoff?
   bankTransactions BankTransaction[]
   tasks    Task[]
   messages AgentMessage[]
   auditLogs AuditLog[]
   notifications Notification[]
+  emailNotices OrderEmailNotice[]
   storefrontItems StorefrontOrderItem[]
   tracking OrderTracking?
 
@@ -292,7 +339,7 @@ model OrderItem {
   orderId   String
   productId String
   name      String
-  unitPrice Float
+  unitPrice Decimal @db.Decimal(14, 2)
   quantity  Int    @default(1)
 
   order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
@@ -309,8 +356,8 @@ model StorefrontOrderItem {
   productId         String
   title             String
   quantity          Int
-  unitPrice         Float
-  totalPrice        Float
+  unitPrice         Decimal @db.Decimal(14, 2)
+  totalPrice        Decimal @db.Decimal(14, 2)
   deliveryInstructions String?
 
   order          Order             @relation(fields: [orderId], references: [id], onDelete: Cascade)
@@ -350,8 +397,12 @@ model Product {
   sku         String
   category    String?
   description String?
-  unitPrice   Float
+  unitPrice   Decimal @db.Decimal(14, 2)
   currency    String   @default("SAR")
+  /// How long one purchase of this package remains valid.
+  durationDays Int
+  /// How many simultaneous uses one purchase of this package allows.
+  maxConcurrentSessions Int
   active      Boolean  @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -388,7 +439,7 @@ model StorefrontProduct {
   imageUrl             String?
   category             String
   /// Price shown to customers, in SAR.
-  sellingPrice         Float
+  sellingPrice         Decimal @db.Decimal(14, 2)
   currency             String   @default("SAR")
   /// "instant" | "manual" | "scheduled"
   productType          String   @default("instant")
@@ -456,7 +507,7 @@ model Payment {
   orderId     String
   // Payment gateway identifier: "urpay" | "al_rajhi".
   provider    String
-  amount      Float
+  amount      Decimal @db.Decimal(14, 2)
   currency    String   @default("SAR")
   status      String   @default("initiated") // enum PaymentStatus
   // Reference returned by the gateway, once a real transaction exists.
@@ -482,10 +533,66 @@ model Payment {
   receipts PaymentReceipt[]
   /// Bank statement rows matched against this payment.
   matchedTransactions BankTransaction[]
+  /// The transfer account the customer was shown. Null when none was published.
+  transferAccountId String?
+  transferAccount TransferAccount? @relation(fields: [transferAccountId], references: [id], onDelete: SetNull)
 
   @@index([orderId])
   @@index([status])
   @@index([transferReference])
+  @@index([transferAccountId])
+}
+
+/// A bank transfer destination an administrator can add, edit, or disable.
+///
+/// Checkout reads only active rows. Nothing here contacts a payment gateway.
+model TransferAccount {
+  id            String   @id @default(cuid())
+  name          String
+  accountHolder String
+  bankName      String
+  iban          String
+  instructions  String?
+  active        Boolean  @default(true)
+  sortOrder     Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  payments Payment[]
+
+  @@index([active, sortOrder])
+}
+
+/// Activation details an administrator types after confirming payment.
+///
+/// The code is supplied by the administrator from a fulfilment they already
+/// hold. The application does not generate it and does not buy it.
+model SubscriptionHandoff {
+  id               String    @id @default(cuid())
+  orderId          String    @unique
+  planId           String
+  activationCode   String
+  activationMethod String
+  instructions     String
+  startsAt         DateTime?
+  endsAt           DateTime?
+  notes            String?
+  /// draft | ready | delivered
+  status           String    @default("draft")
+  preparedById     String?
+  deliveredById    String?
+  deliveredAt      DateTime?
+  /// disabled | sent | failed | pending
+  emailStatus      String?
+  emailFailure     String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  order     Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  preparer  Employee? @relation("HandoffPreparer", fields: [preparedById], references: [id], onDelete: SetNull)
+  deliverer Employee? @relation("HandoffDeliverer", fields: [deliveredById], references: [id], onDelete: SetNull)
+
+  @@index([status])
 }
 
 // ---------------------------------------------------------------------------
@@ -540,7 +647,7 @@ model Purchase {
   orderId     String   @unique
   supplierId  String
   status      String   @default("prepared") // enum PurchaseStatus
-  amount      Float
+  amount      Decimal @db.Decimal(14, 2)
   currency    String   @default("SAR")
   // Only set once a real purchase has been executed.
   externalReference String?
@@ -558,12 +665,12 @@ model Purchase {
   quantity   Int      @default(1)
   // The unit price agreed at the time of the request. Compared against the
   // live supplier price before execution to detect a price change.
-  unitPrice  Float?
+  unitPrice  Decimal? @db.Decimal(14, 2)
   // The unit cost the supplier confirmed, before any fee or shipping.
-  unitCost   Float?
+  unitCost   Decimal? @db.Decimal(14, 2)
   // Expected profit = customer price - supplier cost. Stored so a margin
   // change can be reviewed after a price movement.
-  expectedProfit Float?
+  expectedProfit Decimal? @db.Decimal(14, 2)
   // JSON evidence: who checked what, where, and when.
   evidence   String   @default("{}")
   // The administrator authorisation that permitted execution.
@@ -589,14 +696,14 @@ model PurchaseRequest {
   productId   String?
   quantity    Int      @default(1)
   // Supplier unit cost at the time the request was raised.
-  unitCost    Float
+  unitCost    Decimal  @db.Decimal(14, 2)
   currency    String   @default("SAR")
-  totalCost   Float
+  totalCost   Decimal  @db.Decimal(14, 2)
   // What the customer paid, used to compute the margin.
-  revenueAmount Float
-  expectedProfit Float
-  // The margin as a percentage of revenue.
-  marginPercent  Float?
+  revenueAmount Decimal @db.Decimal(14, 2)
+  expectedProfit Decimal @db.Decimal(14, 2)
+  // The margin as a percentage of revenue, rounded to 2 decimal places.
+  marginPercent  Decimal? @db.Decimal(7, 4)
   status      String   @default("pending") // enum PurchaseRequestStatus
   // Why the purchase is needed.
   rationale  String?
@@ -631,7 +738,7 @@ model SupplierSnapshot {
   externalProductId String
   productName String
   // Price and currency as observed.
-  price       Float
+  price       Decimal @db.Decimal(14, 2)
   currency    String
   // Observed stock status: "in_stock" | "out_of_stock" | "unlimited" | "unknown".
   stockStatus String   @default("unknown")
@@ -665,11 +772,11 @@ model PriceChange {
   externalProductId String
   productId   String?
   orderId     String?
-  previousPrice Float
-  newPrice    Float
+  previousPrice Decimal @db.Decimal(14, 2)
+  newPrice    Decimal @db.Decimal(14, 2)
   currency    String   @default("SAR")
   // Percentage movement, negative for a price increase.
-  changePercent Float
+  changePercent Decimal @db.Decimal(7, 4)
   // What the system did about it.
   action      String   @default("purchase_paused") // enum PriceChangeAction
   // JSON: the recomputed margin at the new price.
@@ -800,7 +907,7 @@ model LedgerEntry {
   // Double-entry style account code, e.g. "4000" revenue, "1200" receivable.
   account   String
   direction String   // enum LedgerDirection: debit | credit
-  amount    Float
+  amount    Decimal @db.Decimal(14, 2)
   currency  String   @default("SAR")
   memo      String?
   createdAt DateTime @default(now())
@@ -822,7 +929,7 @@ model BankTransaction {
   transactionReference String?
   /// The receiving account the money landed in.
   accountIdentifier String?
-  amount      Float
+  amount      Decimal @db.Decimal(14, 2)
   currency    String   @default("SAR")
   direction   String   @default("credit") // enum TransactionDirection: credit | debit
   valueDate   DateTime?
@@ -884,7 +991,8 @@ model PaymentReceipt {
   id         String   @id @default(cuid())
   paymentId  String
   orderId    String
-  // Where the file is stored. The file itself lives outside the database.
+  // A pglo:<oid> value points at a private PostgreSQL large object.
+  // Older rows may contain a label only. The pointer is never sent to a client.
   storagePath String
   filename   String
   contentType String
@@ -907,7 +1015,7 @@ model Fee {
   orderId     String?
   account     String   // e.g. "6100" payment processing fees
   description String
-  amount      Float
+  amount      Decimal @db.Decimal(14, 2)
   currency    String   @default("SAR")
   // "alipay" | "urpay" | "al_rajhi" | "supplier" | "other"
   category    String   @default("other")
@@ -949,6 +1057,33 @@ model Notification {
   @@index([read])
   @@index([event])
   @@index([createdAt])
+}
+
+/// One outbound administrator notice for an order event.
+///
+/// The unique key is the duplicate guard. Sending is a later step and never
+/// creates a second row for the same order and event.
+model OrderEmailNotice {
+  id                String    @id @default(cuid())
+  orderId           String
+  kind              String
+  recipient         String
+  /// pending | processing | failed | sent | uncertain | dead_letter
+  status            String    @default("pending")
+  attempts          Int       @default(0)
+  nextAttemptAt     DateTime?
+  lastAttemptAt     DateTime?
+  claimId           String?
+  claimedAt         DateTime?
+  providerMessageId String?
+  failureReason     String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([orderId, kind])
+  @@index([status, nextAttemptAt])
 }
 
 

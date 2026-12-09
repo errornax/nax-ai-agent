@@ -1,4 +1,7 @@
 import { prisma } from "@/lib/prisma";
+import { getCopy } from "@/lib/i18n/copy";
+import { employeeDisplayName, employeeInitials } from "@/lib/employees/display-name";
+import { agentStatusLabel, recordStatusLabel } from "@/lib/i18n/labels";
 import { requireSession } from "@/modules/auth/guards";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -18,6 +21,7 @@ function agentTone(status: string): BadgeTone {
 export default async function EmployeesPage() {
   // Every page in this group requires a valid administrator session.
   await requireSession();
+  const { locale, t } = await getCopy();
 
   const employees = await prisma.employee.findMany({
     include: { workstations: true, tasks: { orderBy: { createdAt: "desc" }, take: 5 } },
@@ -27,9 +31,9 @@ export default async function EmployeesPage() {
   return (
     <div>
       <PageHeader
-        title="AI Employees"
-        description="Individual agents, responsibilities, and persistent task histories."
-        breadcrumbs={[{ label: "Employees" }]}
+        title={t("employees.title")}
+        description={t("page.employees.subtitle")}
+        breadcrumbs={[{ label: t("nav.employees") }]}
         actions={
           <span className="nexus-badge text-[var(--nx-text-muted)]">
             {employees.length} agents
@@ -40,8 +44,8 @@ export default async function EmployeesPage() {
       {employees.length === 0 ? (
         <div className="nx-panel">
           <EmptyState
-            title="No employees registered"
-            description="Seeded employees will appear here."
+            title={t("employees.empty.title")}
+            description={t("empty.employees")}
           />
         </div>
       ) : (
@@ -51,16 +55,11 @@ export default async function EmployeesPage() {
               <div className="flex items-start justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-3">
                   <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[var(--nx-accent-muted)] text-[0.8125rem] font-semibold text-[var(--nx-accent)]">
-                    {employee.name
-                      .split(" ")
-                      .map((part) => part[0])
-                      .join("")
-                      .slice(0, 2)
-                      .toUpperCase()}
+                    {employeeInitials(employeeDisplayName(employee.role, locale, employee.name))}
                   </span>
                   <div className="min-w-0">
                     <h2 className="truncate text-sm font-semibold text-[var(--nx-text)]">
-                      {employee.name}
+                      {employeeDisplayName(employee.role, locale, employee.name)}
                     </h2>
                     <p className="truncate text-xs text-[var(--nx-text-muted)]">
                       {employee.title}
@@ -69,35 +68,35 @@ export default async function EmployeesPage() {
                 </div>
 
                 <StatusBadge tone={agentTone(employee.agentStatus)} dot>
-                  {employee.agentStatus}
+                  {agentStatusLabel(locale, employee.agentStatus)}
                 </StatusBadge>
               </div>
 
               <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-[var(--nx-border-subtle)] pt-4 text-xs">
                 <div className="min-w-0">
-                  <dt className="text-[var(--nx-text-subtle)]">Workstation</dt>
+                  <dt className="text-[var(--nx-text-subtle)]">{t("employees.workstation")}</dt>
                   <dd className="mt-0.5 truncate text-[var(--nx-text-secondary)]">
                     {employee.workstations[0]?.label ?? "—"}
                   </dd>
                 </div>
                 <div className="min-w-0">
-                  <dt className="text-[var(--nx-text-subtle)]">Role key</dt>
+                  <dt className="text-[var(--nx-text-subtle)]">{t("employees.roleKey")}</dt>
                   <dd className="mt-0.5 truncate font-mono text-[var(--nx-text-secondary)]">
                     {employee.role}
                   </dd>
                 </div>
                 <div className="col-span-2">
-                  <dt className="text-[var(--nx-text-subtle)]">Current task</dt>
+                  <dt className="text-[var(--nx-text-subtle)]">{t("employees.currentTask")}</dt>
                   <dd className="mt-0.5 text-[var(--nx-text-secondary)]">
-                    {employee.currentTask ?? "Idle — awaiting assignment"}
+                    {employee.currentTask ?? t("employees.idle")}
                   </dd>
                 </div>
               </dl>
 
               <div className="mt-auto pt-4">
-                <p className="nx-eyebrow">Recent tasks</p>
+                <p className="nx-eyebrow">{t("employees.recentTasks")}</p>
                 {employee.tasks.length === 0 ? (
-                  <p className="mt-1.5 text-xs text-[var(--nx-text-subtle)]">No task history yet.</p>
+                  <p className="mt-1.5 text-xs text-[var(--nx-text-subtle)]">{t("empty.tasks")}</p>
                 ) : (
                   <ul className="mt-1.5 space-y-1">
                     {employee.tasks.map((task) => (
@@ -109,7 +108,7 @@ export default async function EmployeesPage() {
                           {task.title}
                         </span>
                         <span className="shrink-0 text-[var(--nx-text-subtle)]">
-                          {task.status}
+                          {recordStatusLabel(locale, task.status)}
                         </span>
                       </li>
                     ))}

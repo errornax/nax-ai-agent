@@ -4,6 +4,8 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
+import { useFormat } from "@/components/providers/useFormat";
+import { useTranslation } from "@/components/providers/I18nProvider";
 import { useStorefrontFetch } from "./useStorefrontFetch";
 
 export interface AddToCartButtonProps {
@@ -25,6 +27,8 @@ export function AddToCartButton({
   const [loading, setLoading] = useState(false);
   const router = useRouter();
   const { push } = useToast();
+  const t = useTranslation();
+  const format = useFormat();
   const storefrontFetch = useStorefrontFetch();
 
   async function handleAdd() {
@@ -41,8 +45,8 @@ export function AddToCartButton({
       if (!response.ok) {
         push({
           tone: "error",
-          title: "Could not add to cart",
-          description: payload.error ?? "Please try again.",
+          title: t("store.cart.addFailed"),
+          description: format.apiError(payload.error) ?? t("toast.tryAgain"),
         });
         setLoading(false);
         return;
@@ -50,17 +54,17 @@ export function AddToCartButton({
 
       push({
         tone: "success",
-        title: "Added to cart",
-        description: `${payload.itemCount ?? quantity} item(s) in your cart.`,
-        action: { label: "View cart", onClick: () => router.push("/storefront/cart") },
+        title: t("store.product.added"),
+        description: t("store.cart.addedCount", { count: payload.itemCount ?? quantity }),
+        action: { label: t("store.cart.view"), onClick: () => router.push("/storefront/cart") },
       });
 
       router.refresh();
     } catch {
       push({
         tone: "error",
-        title: "Could not reach the server",
-        description: "Check your connection and try again.",
+        title: t("store.cart.offline"),
+        description: t("store.cart.offlineBody"),
       });
     } finally {
       setLoading(false);
@@ -74,7 +78,7 @@ export function AddToCartButton({
           type="button"
           onClick={() => setQuantity((value) => Math.max(1, value - 1))}
           disabled={quantity <= 1 || disabled}
-          aria-label="Decrease quantity"
+          aria-label={t("common.decrease")}
           className="grid h-full w-10 place-items-center text-[var(--nx-text-muted)] transition hover:text-[var(--nx-text)] disabled:opacity-40"
         >
           −
@@ -86,7 +90,7 @@ export function AddToCartButton({
           type="button"
           onClick={() => setQuantity((value) => Math.min(maxQuantity, value + 1))}
           disabled={quantity >= maxQuantity || disabled}
-          aria-label="Increase quantity"
+          aria-label={t("common.increase")}
           className="grid h-full w-10 place-items-center text-[var(--nx-text-muted)] transition hover:text-[var(--nx-text)] disabled:opacity-40"
         >
           +
@@ -100,7 +104,7 @@ export function AddToCartButton({
         loading={loading}
         disabled={disabled}
       >
-        {disabled ? "Out of stock" : "Add to cart"}
+        {disabled ? t("common.outOfStock") : t("store.product.add")}
       </Button>
     </div>
   );

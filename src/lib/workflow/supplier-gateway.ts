@@ -10,6 +10,8 @@
  * real orders from being placed by accident.
  */
 
+import { isProduction, shouldExecuteRealSupplierPurchases } from "@/lib/environment";
+
 export const DEFAULT_SUPPLIER_BASE_URL = "https://wzyp.cn/shop/jistai";
 
 export interface SupplierProduct {
@@ -39,6 +41,9 @@ export interface PurchaseReceipt {
 /**
  * Implementations must be explicit about whether they touch the real supplier.
  * `mode: "live"` is the only value that may perform a real purchase.
+ *
+ * CRITICAL: Even with mode="live", purchases are ONLY executed in Production environment.
+ * Preview/Development environments always use dry-run mode regardless of configuration.
  */
 export interface SupplierGateway {
   readonly supplierId: string;
@@ -89,4 +94,37 @@ export class DryRunSupplierGateway implements SupplierGateway {
       "Purchases are disabled in dry-run mode. Real purchases require a live gateway and explicit approval.",
     );
   }
+}
+
+/**
+ * Factory function to create the appropriate gateway based on environment.
+ * In Preview/Development, ALWAYS returns DryRunSupplierGateway regardless of configuration.
+ * In Production with valid credentials, can return a Live gateway.
+ */
+export function createSupplierGateway(supplierId: string, config?: {
+  baseUrl?: string;
+  mode?: "dry_run" | "live";
+  apiKey?: string;
+}): SupplierGateway {
+  // Hard guard: Never execute real purchases outside Production
+  if (!shouldExecuteRealSupplierPurchases()) {
+    return new DryRunSupplierGateway(supplierId, config?.baseUrl);
+  }
+
+  // In Production, check if live mode is explicitly configured
+  if (config?.mode === "live" && config.apiKey) {
+    // TODO: Implement LiveSupplierGateway when real supplier integration is available
+    // For now, fall back to dry-run with a clear message
+    console.warn("Live supplier gateway requested but not yet implemented. Falling back to dry-run.");
+    return new DryRunSupplierGateway(supplierId, config?.baseUrl);
+  }
+
+  return new DryRunSupplierGateway(supplierId, config?.baseUrl);
+}
+
+/**
+ * Helper to check if a gateway is in live mode and environment allows it.
+ */
+export function isGatewayLive(gateway: SupplierGateway): boolean {
+  return gateway.mode === "live" && isProduction();
 }

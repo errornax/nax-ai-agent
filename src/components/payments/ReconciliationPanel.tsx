@@ -5,6 +5,38 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
 import { useAdminFetch } from "@/components/providers/useAdminFetch";
+import { useFormat } from "@/components/providers/useFormat";
+import { useTranslation } from "@/components/providers/I18nProvider";
+import type { TranslationKey } from "@/lib/i18n/translations";
+
+type Translate = (key: TranslationKey, values?: Record<string, string | number>) => string;
+
+const RECON_STATUSES = ["MATCHED", "UNMATCHED", "NEEDS_REVIEW", "DUPLICATE"] as const;
+
+function proposalStatusLabel(t: Translate, status: string): string {
+  if ((RECON_STATUSES as readonly string[]).includes(status)) {
+    return t(`recon.${status}` as TranslationKey);
+  }
+  return status;
+}
+
+const RECON_REASONS = {
+  "No open customer payment matches this transaction on amount, reference or date.": "recon.reason.none",
+  "The amount matches more than one open order. A reviewer must decide which order this payment belongs to.":
+    "recon.reason.ambiguous",
+  "The amount matches an open order, but no transfer reference corroborates it. A reviewer must confirm.":
+    "recon.reason.amountOnly",
+  "The transfer reference matches an open order, but the money landed outside the date window the customer gave. A reviewer must confirm.":
+    "recon.reason.dateWindow",
+} as const satisfies Record<string, TranslationKey>;
+
+function proposalReason(t: Translate, reason: string): string {
+  const key = RECON_REASONS[reason as keyof typeof RECON_REASONS];
+  if (key) return t(key);
+  const matched = /^Matched on (.+)\.$/.exec(reason);
+  if (matched?.[1]) return t("recon.reason.matchedOn", { signals: matched[1] });
+  return reason;
+}
 
 /**
  * Runs the reconciliation engine over the unmatched transactions.
@@ -15,7 +47,9 @@ import { useAdminFetch } from "@/components/providers/useAdminFetch";
 export function ReconciliationPanel() {
   const router = useRouter();
   const { push } = useToast();
+  const format = useFormat();
   const adminFetch = useAdminFetch();
+  const t = useTranslation();
 
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<{
@@ -59,8 +93,8 @@ export function ReconciliationPanel() {
       if (!response.ok) {
         push({
           tone: "error",
-          title: "Reconciliation failed",
-          description: payload.error ?? "Please try again.",
+          title: t("recon.failed"),
+          description: format.apiError(payload.error) ?? t("toast.tryAgain"),
         });
         setRunning(false);
         return;
@@ -75,7 +109,7 @@ export function ReconciliationPanel() {
 
       router.refresh();
     } catch {
-      push({ tone: "error", title: "Could not reach the server" });
+      push({ tone: "error", title: t("approval.offline") });
     } finally {
       setRunning(false);
     }
@@ -86,15 +120,14 @@ export function ReconciliationPanel() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">
-            Run matching
+            {t("recon.run")}
           </h2>
           <p className="mt-1 max-w-xl text-xs leading-relaxed text-[var(--nx-text-muted)]">
-            Matching requires the amount, a transfer reference and a date within seven days. An
-            amount that fits more than one order is flagged for review rather than assigned.
+            {t("recon.runBody")}
           </p>
         </div>
         <Button type="button" variant="primary" loading={running} onClick={runReconciliation}>
-          Match transactions
+          {t("recon.match")}
         </Button>
       </div>
 
@@ -102,16 +135,13 @@ export function ReconciliationPanel() {
         <div className="mt-4">
           <div className="flex flex-wrap gap-4 border-t border-[var(--nx-border-subtle)] pt-4 text-[0.8125rem]">
             <span className="text-[var(--nx-text-muted)]">
-              <strong className="font-semibold text-[var(--nx-text)]">{result.matched}</strong>{" "}
-              matched
+              {t("recon.matchedCount", { count: result.matched })}
             </span>
             <span className="text-[var(--nx-text-muted)]">
-              <strong className="font-semibold text-[var(--nx-text)]">{result.needsReview}</strong>{" "}
-              need review
+              {t("recon.reviewCount", { count: result.needsReview })}
             </span>
             <span className="text-[var(--nx-text-muted)]">
-              <strong className="font-semibold text-[var(--nx-text)]">{result.unmatched}</strong>{" "}
-              unmatched
+              {t("recon.unmatchedCount", { count: result.unmatched })}
             </span>
           </div>
 
@@ -127,11 +157,11 @@ export function ReconciliationPanel() {
                       {proposal.transactionId.slice(0, 12)}
                     </span>
                     <span className="text-[0.6875rem] uppercase tracking-wide text-[var(--nx-text-subtle)]">
-                      {proposal.status.replace(/_/g, " ")}
+                      {proposalStatusLabel(t, proposal.status)}
                     </span>
                   </div>
                   <p className="mt-1.5 text-xs leading-relaxed text-[var(--nx-text-secondary)]">
-                    {proposal.reason}
+                    {proposalReason(t, proposal.reason)}
                   </p>
                   {proposal.signals.length > 0 && (
                     <p className="mt-1 font-mono text-[0.625rem] text-[var(--nx-text-subtle)]">

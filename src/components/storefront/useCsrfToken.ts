@@ -1,30 +1,29 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import { CSRF_COOKIE_NAME } from "@/modules/auth/cookie-names";
+import { ensureBrowserCsrf } from "@/modules/auth/double-submit";
 
 /**
- * Fetches and caches the storefront CSRF token.
+ * Ensures the storefront CSRF cookie exists.
  *
- * The token is stored in a readable cookie by the server; this helper reads
- * it and returns it for use in the `x-nexus-csrf` header.
+ * Mutations should read the cookie again at send time via `useStorefrontFetch`.
+ * The value returned here is only a signal that a cookie has been issued.
  */
 export function useCsrfToken(): string | null {
   const [token, setToken] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      const response = await fetch("/api/storefront/csrf", { credentials: "same-origin" });
-      if (!response.ok) return;
-      const payload = (await response.json()) as { token?: string };
-      if (payload.token) setToken(payload.token);
-    } catch {
-      // The request will fail loudly at the server if CSRF is required.
-    }
-  }, []);
-
   useEffect(() => {
-    void load();
-  }, [load]);
+    let cancelled = false;
+
+    void ensureBrowserCsrf(CSRF_COOKIE_NAME, "/api/storefront/csrf").then((value) => {
+      if (!cancelled) setToken(value);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return token;
 }

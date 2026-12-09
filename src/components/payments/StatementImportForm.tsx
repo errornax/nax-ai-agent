@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
 import { useAdminFetch } from "@/components/providers/useAdminFetch";
+import { useFormat } from "@/components/providers/useFormat";
+import { useTranslation } from "@/components/providers/I18nProvider";
 
 /**
  * Uploads a bank statement for reconciliation.
@@ -15,7 +17,9 @@ import { useAdminFetch } from "@/components/providers/useAdminFetch";
 export function StatementImportForm() {
   const router = useRouter();
   const { push } = useToast();
+  const format = useFormat();
   const adminFetch = useAdminFetch();
+  const t = useTranslation();
   const inputRef = useRef<HTMLInputElement>(null);
 
   const [file, setFile] = useState<File | null>(null);
@@ -25,7 +29,7 @@ export function StatementImportForm() {
     event.preventDefault();
 
     if (!file) {
-      push({ tone: "error", title: "Choose a statement file first" });
+      push({ tone: "error", title: t("statement.choose") });
       return;
     }
 
@@ -50,8 +54,8 @@ export function StatementImportForm() {
       if (!response.ok) {
         push({
           tone: "error",
-          title: "The statement could not be imported",
-          description: payload.error ?? "Please try again.",
+          title: t("statement.failed"),
+          description: format.apiError(payload.error) ?? t("toast.tryAgain"),
         });
         setSubmitting(false);
         return;
@@ -59,17 +63,18 @@ export function StatementImportForm() {
 
       push({
         tone: "success",
-        title: "Statement imported",
-        description: `${payload.imported ?? 0} transaction(s) imported, ${
-          payload.duplicates ?? 0
-        } duplicate(s) detected.`,
+        title: t("statement.imported"),
+        description: t("recon.batch", {
+          imported: payload.imported ?? 0,
+          duplicate: payload.duplicates ?? 0,
+        }),
       });
 
       setFile(null);
       if (inputRef.current) inputRef.current.value = "";
       router.refresh();
     } catch {
-      push({ tone: "error", title: "Could not reach the server" });
+      push({ tone: "error", title: t("approval.offline") });
     } finally {
       setSubmitting(false);
     }
@@ -82,12 +87,12 @@ export function StatementImportForm() {
         type="file"
         accept=".csv,.xlsx,.xls,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-        aria-label="Statement file"
+        aria-label={t("payments.statement")}
         className="block w-full text-xs text-[var(--nx-text-secondary)] file:me-3 file:rounded-[9px] file:border-0 file:bg-[var(--nx-surface-inset)] file:px-3 file:py-2 file:text-xs file:font-medium file:text-[var(--nx-text)]"
       />
 
       <Button type="submit" variant="primary" loading={submitting} className="w-full">
-        Import statement
+        {t("payments.import")}
       </Button>
     </form>
   );

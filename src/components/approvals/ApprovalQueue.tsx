@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { divMoney, mulMoney, subMoney } from "@/lib/money";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -8,20 +9,29 @@ import { StatusBadge } from "@/components/ui/StatusBadge";
 import { Dialog } from "@/components/ui/Dialog";
 import { useToast } from "@/components/ui/Toast";
 import { useAdminFetch } from "@/components/providers/useAdminFetch";
+import { useFormat } from "@/components/providers/useFormat";
+import { useI18n } from "@/components/providers/I18nProvider";
+import {
+  approvalStageLabel,
+  decisionLabel,
+  paymentStatusLabel,
+  recordStatusLabel,
+  verificationMethodLabel,
+} from "@/lib/i18n/labels";
 
 interface PendingItem {
   order: {
     id: string;
     reference: string;
     status: string;
-    totalAmount: number;
+    totalAmount: string;
     currency: string;
     customer: { name: string; email: string };
-    items: Array<{ id: string; name: string; quantity: number; unitPrice: number }>;
+    items: Array<{ id: string; name: string; quantity: number; unitPrice: string }>;
     payments: Array<{
       id: string;
       provider: string;
-      amount: number;
+      amount: string;
       currency: string;
       status: string;
       gatewayReference: string | null;
@@ -30,7 +40,7 @@ interface PendingItem {
     }>;
     purchase: {
       id: string;
-      amount: number;
+      amount: string;
       currency: string;
       status: string;
       supplier: { name: string };
@@ -41,12 +51,6 @@ interface PendingItem {
   stage: "payment_approval" | "purchase_approval" | "delivery_authorization";
 }
 
-const STAGE_LABELS: Record<PendingItem["stage"], string> = {
-  payment_approval: "Payment approval",
-  purchase_approval: "Purchase approval",
-  delivery_authorization: "Delivery authorisation",
-};
-
 /**
  * The queue of decisions waiting for the administrator.
  *
@@ -56,7 +60,14 @@ const STAGE_LABELS: Record<PendingItem["stage"], string> = {
 export function ApprovalQueue({ items }: { items: PendingItem[] }) {
   const router = useRouter();
   const { push } = useToast();
+  const format = useFormat();
+  const { locale, t } = useI18n();
   const adminFetch = useAdminFetch();
+  const stageLabel = (stage: PendingItem["stage"]) => approvalStageLabel(locale, stage);
+  const shownStatus = (status: string) => {
+    const payment = paymentStatusLabel(locale, status);
+    return payment === status ? recordStatusLabel(locale, status) : payment;
+  };
 
   const [pending, setPending] = useState<PendingItem | null>(null);
   const [decision, setDecision] = useState<"approve" | "reject" | "request_evidence" | "manual_review">(
@@ -75,7 +86,7 @@ export function ApprovalQueue({ items }: { items: PendingItem[] }) {
     if (!pending) return;
 
     if (reason.trim().length === 0) {
-      push({ tone: "error", title: "A decision reason is required" });
+      push({ tone: "error", title: t("approval.reasonTitle") });
       return;
     }
 
@@ -97,8 +108,8 @@ export function ApprovalQueue({ items }: { items: PendingItem[] }) {
       if (!response.ok) {
         push({
           tone: "error",
-          title: "The decision could not be recorded",
-          description: payload.error ?? "Please try again.",
+          title: t("approval.failed"),
+          description: format.apiError(payload.error) ?? t("toast.tryAgain"),
         });
         setSubmitting(false);
         return;
@@ -106,14 +117,17 @@ export function ApprovalQueue({ items }: { items: PendingItem[] }) {
 
       push({
         tone: "success",
-        title: "Decision recorded",
-        description: `${STAGE_LABELS[pending.stage]}: ${decision.replace(/_/g, " ")}.`,
+        title: t("approval.recorded"),
+        description: t("approval.recordedBody", {
+          stage: stageLabel(pending.stage),
+          decision: decisionLabel(locale, decision),
+        }),
       });
 
       setPending(null);
       router.refresh();
     } catch {
-      push({ tone: "error", title: "Could not reach the server" });
+      push({ tone: "error", title: t("approval.offline") });
     } finally {
       setSubmitting(false);
     }
@@ -122,10 +136,8 @@ export function ApprovalQueue({ items }: { items: PendingItem[] }) {
   if (items.length === 0) {
     return (
       <section className="nx-panel mb-4 p-8 text-center">
-        <p className="text-sm font-medium text-[var(--nx-text)]">Nothing is waiting for a decision</p>
-        <p className="mt-1 text-xs text-[var(--nx-text-muted)]">
-          Orders appear here when they reach a gate.
-        </p>
+        <p className="text-sm font-medium text-[var(--nx-text)]">{t("approval.nothing")}</p>
+        <p className="mt-1 text-xs text-[var(--nx-text-muted)]">{t("approval.reachGate")}</p>
       </section>
     );
   }
@@ -151,7 +163,7 @@ export function ApprovalQueue({ items }: { items: PendingItem[] }) {
                       {item.order.reference}
                     </a>
                     <StatusBadge tone="accent" dot>
-                      {STAGE_LABELS[item.stage]}
+                      {stageLabel(item.stage)}
                     </StatusBadge>
                   </div>
                   <p className="mt-1 text-xs text-[var(--nx-text-muted)]">
@@ -160,7 +172,7 @@ export function ApprovalQueue({ items }: { items: PendingItem[] }) {
                 </div>
 
                 <p className="text-sm font-semibold tabular-nums text-[var(--nx-text)]">
-                  {item.order.totalAmount.toFixed(2)} {item.order.currency}
+                  {format.money(item.order.totalAmount, item.order.currency)}
                 </p>
               </div>
 
@@ -170,7 +182,7 @@ export function ApprovalQueue({ items }: { items: PendingItem[] }) {
                   <li key={line.id} className="text-xs text-[var(--nx-text-secondary)]">
                     {line.name} × {line.quantity} —{" "}
                     <span className="tabular-nums">
-                      {(line.unitPrice * line.quantity).toFixed(2)} {item.order.currency}
+                      {format.money(mulMoney(line.unitPrice, line.quantity), item.order.currency)}
                     </span>
                   </li>
                 ))}
@@ -181,39 +193,45 @@ export function ApprovalQueue({ items }: { items: PendingItem[] }) {
                 {isPayment && (
                   <dl className="grid gap-x-6 gap-y-2 text-xs sm:grid-cols-2">
                     <div className="flex justify-between gap-3">
-                      <dt className="text-[var(--nx-text-muted)]">Expected</dt>
+                      <dt className="text-[var(--nx-text-muted)]">{t("approval.expected")}</dt>
                       <dd className="tabular-nums text-[var(--nx-text)]">
-                        {item.order.totalAmount.toFixed(2)} {item.order.currency}
+                        {format.money(item.order.totalAmount, item.order.currency)}
                       </dd>
                     </div>
                     <div className="flex justify-between gap-3">
-                      <dt className="text-[var(--nx-text-muted)]">Received</dt>
+                      <dt className="text-[var(--nx-text-muted)]">{t("approval.received")}</dt>
                       <dd className="tabular-nums text-[var(--nx-text)]">
-                        {payment ? `${payment.amount.toFixed(2)} ${payment.currency}` : "—"}
+                        {payment ? format.money(payment.amount, payment.currency) : "—"}
                       </dd>
                     </div>
                     <div className="flex justify-between gap-3">
-                      <dt className="text-[var(--nx-text-muted)]">Method</dt>
+                      <dt className="text-[var(--nx-text-muted)]">{t("common.method")}</dt>
                       <dd className="text-[var(--nx-text)]">
-                        {payment ? (payment.provider === "urpay" ? "urpay" : "Al Rajhi Bank") : "—"}
+                        {payment
+                          ? payment.provider === "urpay"
+                            ? t("store.pay.urpayShort")
+                            : t("store.pay.bank")
+                          : "—"}
                       </dd>
                     </div>
                     <div className="flex justify-between gap-3">
-                      <dt className="text-[var(--nx-text-muted)]">Transaction ref</dt>
+                      <dt className="text-[var(--nx-text-muted)]">{t("approval.transactionRef")}</dt>
                       <dd className="font-mono text-[var(--nx-text)]">
                         {payment?.gatewayReference ?? "—"}
                       </dd>
                     </div>
                     <div className="flex justify-between gap-3">
-                      <dt className="text-[var(--nx-text-muted)]">Verified via</dt>
+                      <dt className="text-[var(--nx-text-muted)]">{t("approval.verifiedVia")}</dt>
                       <dd className="text-[var(--nx-text)]">
-                        {payment?.verificationMethod?.replace(/_/g, " ") ?? "—"}
+                        {payment?.verificationMethod
+                          ? verificationMethodLabel(locale, payment.verificationMethod)
+                          : "—"}
                       </dd>
                     </div>
                     <div className="flex justify-between gap-3">
-                      <dt className="text-[var(--nx-text-muted)]">Payment status</dt>
+                      <dt className="text-[var(--nx-text-muted)]">{t("approval.paymentStatus")}</dt>
                       <dd className="text-[var(--nx-text)]">
-                        {payment?.status.replace(/_/g, " ").toLowerCase() ?? "—"}
+                        {payment ? shownStatus(payment.status) : "—"}
                       </dd>
                     </div>
                   </dl>
@@ -222,29 +240,33 @@ export function ApprovalQueue({ items }: { items: PendingItem[] }) {
                 {isPurchase && item.order.purchase && (
                   <dl className="grid gap-x-6 gap-y-2 text-xs sm:grid-cols-2">
                     <div className="flex justify-between gap-3">
-                      <dt className="text-[var(--nx-text-muted)]">Supplier</dt>
+                      <dt className="text-[var(--nx-text-muted)]">{t("common.supplier")}</dt>
                       <dd className="text-[var(--nx-text)]">{item.order.purchase.supplier.name}</dd>
                     </div>
                     <div className="flex justify-between gap-3">
-                      <dt className="text-[var(--nx-text-muted)]">Total cost</dt>
+                      <dt className="text-[var(--nx-text-muted)]">{t("approval.totalCost")}</dt>
                       <dd className="tabular-nums text-[var(--nx-text)]">
-                        {item.order.purchase.amount.toFixed(2)} {item.order.purchase.currency}
+                        {format.money(item.order.purchase.amount, item.order.purchase.currency)}
                       </dd>
                     </div>
                     <div className="flex justify-between gap-3">
-                      <dt className="text-[var(--nx-text-muted)]">Expected margin</dt>
+                      <dt className="text-[var(--nx-text-muted)]">{t("approval.expectedMargin")}</dt>
                       <dd className="tabular-nums text-[var(--nx-text)]">
-                        {(
-                          item.order.totalAmount -
-                          (item.order.purchase.amount /
-                            item.order.items.reduce((sum, line) => sum + line.quantity, 0))
-                        ).toFixed(2)}{" "}
-                        {item.order.currency}
+                        {format.money(
+                          subMoney(
+                            item.order.totalAmount,
+                            divMoney(
+                              item.order.purchase.amount,
+                              item.order.items.reduce((sum, line) => sum + line.quantity, 0),
+                            ),
+                          ),
+                          item.order.currency,
+                        )}
                       </dd>
                     </div>
                     <div className="flex justify-between gap-3">
-                      <dt className="text-[var(--nx-text-muted)]">Purchase status</dt>
-                      <dd className="text-[var(--nx-text)]">{item.order.purchase.status}</dd>
+                      <dt className="text-[var(--nx-text-muted)]">{t("approval.purchaseStatus")}</dt>
+                      <dd className="text-[var(--nx-text)]">{shownStatus(item.order.purchase.status)}</dd>
                     </div>
                   </dl>
                 )}
@@ -252,29 +274,33 @@ export function ApprovalQueue({ items }: { items: PendingItem[] }) {
                 {isDelivery && (
                   <dl className="grid gap-x-6 gap-y-2 text-xs sm:grid-cols-2">
                     <div className="flex justify-between gap-3">
-                      <dt className="text-[var(--nx-text-muted)]">Payment approved</dt>
+                      <dt className="text-[var(--nx-text-muted)]">{t("approval.paymentApproved")}</dt>
                       <dd className="text-[var(--nx-text)]">
-                        {item.order.payments[0]?.status === "ADMIN_APPROVED" ? "Yes" : "No"}
+                        {item.order.payments[0]?.status === "ADMIN_APPROVED" ? t("common.yes") : t("common.no")}
                       </dd>
                     </div>
                     <div className="flex justify-between gap-3">
-                      <dt className="text-[var(--nx-text-muted)]">Purchase confirmed</dt>
+                      <dt className="text-[var(--nx-text-muted)]">{t("approval.purchaseConfirmed")}</dt>
                       <dd className="text-[var(--nx-text)]">
-                        {item.order.purchase?.status ?? "Not yet"}
+                        {item.order.purchase?.status
+                          ? shownStatus(item.order.purchase.status)
+                          : t("approval.notYet")}
                       </dd>
                     </div>
                     <div className="flex justify-between gap-3">
-                      <dt className="text-[var(--nx-text-muted)]">Codes available</dt>
+                      <dt className="text-[var(--nx-text-muted)]">{t("approval.codesAvailable")}</dt>
                       <dd className="text-[var(--nx-text)]">{item.order.codes.length}</dd>
                     </div>
                     <div className="flex justify-between gap-3">
-                      <dt className="text-[var(--nx-text-muted)]">Quality check</dt>
+                      <dt className="text-[var(--nx-text-muted)]">{t("approval.quality")}</dt>
                       <dd className="text-[var(--nx-text)]">
-                        {item.order.inspections[0]?.status ?? "not inspected"}
+                        {item.order.inspections[0]?.status
+                          ? shownStatus(item.order.inspections[0].status)
+                          : t("approval.notInspected")}
                       </dd>
                     </div>
                     <div className="flex justify-between gap-3 sm:col-span-2">
-                      <dt className="text-[var(--nx-text-muted)]">Destination</dt>
+                      <dt className="text-[var(--nx-text-muted)]">{t("approval.destination")}</dt>
                       <dd className="font-mono text-[var(--nx-text)]">
                         {item.order.customer.email}
                       </dd>
@@ -285,7 +311,7 @@ export function ApprovalQueue({ items }: { items: PendingItem[] }) {
 
               <div className="mt-4 flex justify-end">
                 <Button type="button" variant="primary" onClick={() => openDecision(item)}>
-                  Review and decide
+                  {t("approval.review")}
                 </Button>
               </div>
             </article>
@@ -296,23 +322,26 @@ export function ApprovalQueue({ items }: { items: PendingItem[] }) {
       <Dialog
         open={pending !== null}
         onClose={() => setPending(null)}
-        title={pending ? STAGE_LABELS[pending.stage] : ""}
+        title={pending ? stageLabel(pending.stage) : ""}
         description={
           pending
-            ? `Order ${pending.order.reference} for ${pending.order.customer.name}. Your decision and reason are recorded against your administrator account.`
+            ? t("approval.dialog", {
+                reference: pending.order.reference,
+                name: pending.order.customer.name,
+              })
             : ""
         }
         footer={
           <>
             <Button variant="ghost" onClick={() => setPending(null)} disabled={submitting}>
-              Cancel
+              {t("approval.cancel")}
             </Button>
             <Button
               variant={decision === "reject" ? "danger" : "primary"}
               onClick={submitDecision}
               loading={submitting}
             >
-              Record decision
+              {t("approval.decide")}
             </Button>
           </>
         }
@@ -321,10 +350,10 @@ export function ApprovalQueue({ items }: { items: PendingItem[] }) {
           <div className="flex flex-wrap gap-2">
             {(
               [
-                ["approve", "Approve"],
-                ["reject", "Reject"],
-                ["request_evidence", "Request more evidence"],
-                ["manual_review", "Send for manual review"],
+                ["approve", decisionLabel(locale, "approve")],
+                ["reject", decisionLabel(locale, "reject")],
+                ["request_evidence", decisionLabel(locale, "request_evidence")],
+                ["manual_review", decisionLabel(locale, "manual_review")],
               ] as const
             ).map(([value, label]) => (
               <button
@@ -347,13 +376,13 @@ export function ApprovalQueue({ items }: { items: PendingItem[] }) {
               htmlFor="decision-reason"
               className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
             >
-              Reason for the decision
+              {t("approval.reasonFor")}
             </label>
             <Input
               id="decision-reason"
               value={reason}
               onChange={(event) => setReason(event.target.value)}
-              placeholder="Explain what you checked and why…"
+              placeholder={t("approval.reason")}
               className="mt-1.5"
             />
           </div>

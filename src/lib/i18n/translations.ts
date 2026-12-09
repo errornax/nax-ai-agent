@@ -1,3 +1,5 @@
+import { extraAr, extraEn } from "./messages";
+
 export type Locale = "en" | "ar";
 
 export const LOCALES: Locale[] = ["en", "ar"];
@@ -19,13 +21,13 @@ export const LOCALE_LABEL: Record<Locale, string> = {
  * Arabic strings are authored with proper Arabic grammar and are laid out
  * with RTL rather than being a mechanical mirror of the English order.
  */
-const en = {
-  "app.name": "NEXUS AI CORPORATION",
-  "app.shortName": "NEXUS AI",
-  "app.tagline": "Digital products, delivered under control.",
+const coreEn = {
+  "app.name": "NAX AI AGENT COMPANY",
+  "app.shortName": "NAX",
+  "app.tagline": "An AI agent company, under human supervision.",
 
   "nav.overview": "Overview",
-  "nav.office": "Virtual Office",
+  "nav.office": "Company Office",
   "nav.employees": "Employees",
   "nav.orders": "Orders",
   "nav.payments": "Payments",
@@ -78,6 +80,40 @@ const en = {
     "The page you are looking for does not exist or has been moved.",
   "error.notFound.action": "Back to overview",
 
+  "error.api.invalidToken": "Invalid request token.",
+  "error.api.invalidTokenReload": "Invalid request token. Please reload the page and try again.",
+  "error.api.invalidBody": "Invalid request body.",
+  "error.api.invalidNote": "Invalid note.",
+  "error.api.invalidRequest": "Invalid request.",
+  "error.api.customerNotFound": "Customer not found.",
+  "error.api.expectedFile": "Expected a file upload.",
+  "error.api.noFile": "No file was uploaded.",
+  "error.api.fileTooLarge": "A statement file may be at most 10 MB.",
+  "error.api.invalidVerification": "Invalid verification details.",
+  "error.api.paymentMissing": "That payment does not exist.",
+  "error.api.unknownGate": "Unknown approval gate.",
+  "error.api.unlinkedDecision":
+    "This account is not linked to an employee record, so its decisions cannot be attributed.",
+  "error.api.unlinkedAction":
+    "This account is not linked to an employee record, so its actions cannot be attributed.",
+  "error.api.invalidDecision": "Invalid decision.",
+  "error.api.priceChangeMissing": "That price change was not found.",
+  "error.api.priceChangeReviewed": "That price change has already been reviewed.",
+  "error.api.transferDetails": "Please provide the transfer details.",
+  "error.api.unknownPaymentMethod": "Unknown payment method.",
+  "error.api.orderMissing": "That order does not exist.",
+  "error.api.cartEmpty": "Your cart is empty.",
+  "error.api.orderFailed": "Could not place the order.",
+  "error.api.cartMissing": "Cart not found.",
+  "error.api.authRequired": "Authentication is required.",
+  "error.api.forbidden": "You do not have permission to do that.",
+  "error.api.sessionEnded": "This session is no longer valid.",
+  "error.api.accountUnusable": "This account cannot be used.",
+  "error.api.invalidCredentials": "Invalid email or password.",
+  "error.api.accountInactive": "This account has been deactivated. Contact the system owner.",
+  "error.api.locked":
+    "Too many failed attempts. Please wait before trying again, or contact the system owner.",
+
   "overview.employees": "Employees",
   "overview.orders": "Open orders",
   "overview.pendingApprovals": "Pending approvals",
@@ -117,19 +153,22 @@ const en = {
   "role.finance": "Finance and Accounting Officer",
 
   "status.idle": "Idle",
+  "status.assigned": "Assigned",
+  "status.moving": "Moving",
   "status.working": "Working",
   "status.waiting": "Waiting",
+  "status.completed": "Completed",
   "status.offline": "Offline",
   "status.error": "Error",
 } as const;
 
-const ar: Record<keyof typeof en, string> = {
-  "app.name": "شركة نكسوس للذكاء الاصطناعي",
-  "app.shortName": "نكسوس للذكاء الاصطناعي",
-  "app.tagline": "منتجات رقمية، تُسلَّم تحت السيطرة.",
+const coreAr: Record<keyof typeof coreEn, string> = {
+  "app.name": "شركة NAX لوكلاء الذكاء الاصطناعي",
+  "app.shortName": "NAX",
+  "app.tagline": "شركة وكلاء ذكاء اصطناعي، بإشراف بشري.",
 
   "nav.overview": "نظرة عامة",
-  "nav.office": "المكتب الافتراضي",
+  "nav.office": "مقر الشركة",
   "nav.employees": "الموظفون",
   "nav.orders": "الطلبات",
   "nav.payments": "المدفوعات",
@@ -181,6 +220,37 @@ const ar: Record<keyof typeof en, string> = {
   "error.notFound.description": "الصفحة التي تبحث عنها غير موجودة أو تم نقلها.",
   "error.notFound.action": "العودة إلى النظرة العامة",
 
+  "error.api.invalidToken": "رمز الطلب غير صالح.",
+  "error.api.invalidTokenReload": "رمز الطلب غير صالح. يُرجى إعادة تحميل الصفحة والمحاولة مرة أخرى.",
+  "error.api.invalidBody": "بيانات الطلب غير صالحة.",
+  "error.api.invalidNote": "الملاحظة غير صالحة.",
+  "error.api.invalidRequest": "الطلب غير صالح.",
+  "error.api.customerNotFound": "العميل غير موجود.",
+  "error.api.expectedFile": "يُتوقع رفع ملف.",
+  "error.api.noFile": "لم يتم رفع أي ملف.",
+  "error.api.fileTooLarge": "يجب ألا يتجاوز حجم كشف الحساب 10 ميغابايت.",
+  "error.api.invalidVerification": "تفاصيل التحقق غير صالحة.",
+  "error.api.paymentMissing": "هذه الدفعة غير موجودة.",
+  "error.api.unknownGate": "بوابة الموافقة غير معروفة.",
+  "error.api.unlinkedDecision": "هذا الحساب غير مرتبط بسجل موظف، لذلك لا يمكن نسبة قراراته إلى شخص محدد.",
+  "error.api.unlinkedAction": "هذا الحساب غير مرتبط بسجل موظف، لذلك لا يمكن نسبة إجراءاته إلى شخص محدد.",
+  "error.api.invalidDecision": "القرار غير صالح.",
+  "error.api.priceChangeMissing": "تغيير السعر غير موجود.",
+  "error.api.priceChangeReviewed": "تمت مراجعة تغيير السعر هذا مسبقاً.",
+  "error.api.transferDetails": "يُرجى إدخال تفاصيل التحويل.",
+  "error.api.unknownPaymentMethod": "وسيلة الدفع غير معروفة.",
+  "error.api.orderMissing": "هذا الطلب غير موجود.",
+  "error.api.cartEmpty": "سلتك فارغة.",
+  "error.api.orderFailed": "تعذّر تسجيل الطلب.",
+  "error.api.cartMissing": "السلة غير موجودة.",
+  "error.api.authRequired": "يلزم تسجيل الدخول.",
+  "error.api.forbidden": "ليست لديك صلاحية للقيام بذلك.",
+  "error.api.sessionEnded": "لم تعد هذه الجلسة صالحة.",
+  "error.api.accountUnusable": "لا يمكن استخدام هذا الحساب.",
+  "error.api.invalidCredentials": "البريد الإلكتروني أو كلمة المرور غير صحيحة.",
+  "error.api.accountInactive": "تم إيقاف هذا الحساب. تواصل مع مالك النظام.",
+  "error.api.locked": "محاولات فاشلة كثيرة. يُرجى الانتظار قبل المحاولة مرة أخرى، أو التواصل مع مالك النظام.",
+
   "overview.employees": "الموظفون",
   "overview.orders": "الطلبات المفتوحة",
   "overview.pendingApprovals": "الموافقات المعلّقة",
@@ -220,11 +290,17 @@ const ar: Record<keyof typeof en, string> = {
   "role.finance": "مسؤول المالية والمحاسبة",
 
   "status.idle": "خامل",
+  "status.assigned": "مُسنَدة",
+  "status.moving": "في الطريق",
   "status.working": "يعمل",
   "status.waiting": "في الانتظار",
+  "status.completed": "مكتملة",
   "status.offline": "غير متصل",
   "status.error": "خطأ",
 };
+
+const en = { ...coreEn, ...extraEn };
+const ar: Record<keyof typeof en, string> = { ...coreAr, ...extraAr };
 
 export type TranslationKey = keyof typeof en;
 

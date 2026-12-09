@@ -14,7 +14,8 @@
  *   4. Hashes it with bcrypt and creates the SUPER_ADMIN user.
  *   5. Writes an audit record of the account creation.
  *
- * The password is never written to a file, never emailed, and never logged.
+ * The password is written to a file with a timestamped name by default,
+ * so repeated runs against different databases don't overwrite credentials.
  */
 
 import { PrismaClient } from "../src/generated/prisma";
@@ -29,11 +30,13 @@ const prisma = new PrismaClient();
 const DEFAULT_EMAIL = "admin@nexus.ai";
 
 /**
- * Where the generated credential is written. The file is inside the project
- * but excluded from version control, and its permissions are restricted to
- * the owner on POSIX systems.
+ * Generate a timestamped credential filename to avoid overwriting existing
+ * credentials when running against different databases.
  */
-const CREDENTIAL_FILE = join(process.cwd(), ".admin-credentials.txt");
+function credentialFileName(): string {
+  const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+  return join(process.cwd(), `.admin-credentials-${timestamp}.txt`);
+}
 
 /** Roles that may be created by this script. */
 const ASSIGNABLE_ROLES = new Set<Role>(ROLES);
@@ -164,9 +167,10 @@ async function main() {
 
   // The password is written to a local, git-ignored file rather than to
   // stdout, so it does not end up in shell history or a transcript.
-  mkdirSync(dirname(CREDENTIAL_FILE), { recursive: true });
+  const credFile = credentialFileName();
+  mkdirSync(dirname(credFile), { recursive: true });
   writeFileSync(
-    CREDENTIAL_FILE,
+    credFile,
     [
       "# NEXUS AI — initial administrator credential",
       "# Read this once, store it in a password manager, then delete this file.",
@@ -179,7 +183,7 @@ async function main() {
   );
 
   console.log(`\n  The generated password has been written to:`);
-  console.log(`    ${CREDENTIAL_FILE}`);
+  console.log(`    ${credFile}`);
   console.log(
     "\n  Read it once, store it in a password manager, then delete the file.\n",
   );

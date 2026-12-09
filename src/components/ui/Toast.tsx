@@ -11,6 +11,7 @@ import {
 } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Button } from "./Button";
+import { useTranslation } from "@/components/providers/I18nProvider";
 
 export type ToastTone = "success" | "error" | "warning" | "info";
 
@@ -135,11 +136,12 @@ function ToastViewport({
   toasts: Toast[];
   onDismiss: (id: string) => void;
 }) {
+  const t = useTranslation();
   return (
     <div
       className="pointer-events-none fixed bottom-4 end-4 z-[60] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2"
       role="region"
-      aria-label="Notifications"
+      aria-label={t("header.notifications")}
     >
       <AnimatePresence initial={false}>
         {toasts.map((toast) => (
@@ -179,7 +181,7 @@ function ToastViewport({
             <button
               type="button"
               onClick={() => onDismiss(toast.id)}
-              aria-label="Dismiss notification"
+              aria-label={t("common.dismiss")}
               className="shrink-0 rounded-md p-1 text-[var(--nx-text-subtle)] transition hover:bg-[var(--nx-surface-elevated)] hover:text-[var(--nx-text)]"
             >
               <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden>

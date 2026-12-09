@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { requirePermission } from "@/modules/auth/guards";
+import { enforceApiPermission } from "@/modules/auth/guards";
 import { validateCsrfPair, readCsrfCookie } from "@/modules/auth/csrf";
 import { CSRF_HEADER_NAME } from "@/modules/auth/session";
 import { prepareDelivery, DeliveryError } from "@/lib/services/delivery-service";
+import { resolveEmployeeId } from "@/lib/services/actor";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +28,9 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid request token." }, { status: 403 });
   }
 
-  await requirePermission("deliveries.execute");
+  const auth = await enforceApiPermission("deliveries.execute");
+  if (auth instanceof Response) return auth;
+  const session = auth;
 
   const body = await request.json().catch(() => null);
   const parsed = PrepareSchema.safeParse(body);
@@ -36,8 +39,16 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid request." }, { status: 400 });
   }
 
+  const employeeId = await resolveEmployeeId(session.userId);
+  if (!employeeId) {
+    return Response.json(
+      { error: "This account is not linked to an employee record, so its actions cannot be attributed." },
+      { status: 403 },
+    );
+  }
+
   try {
-    const result = await prepareDelivery({ orderId: parsed.data.orderId });
+    const result = await prepareDelivery({ orderId: parsed.data.orderId, actorId: employeeId });
     return Response.json({ ok: true, ...result });
   } catch (error) {
     if (error instanceof DeliveryError) {

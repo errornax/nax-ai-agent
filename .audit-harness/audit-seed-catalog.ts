@@ -27,6 +27,8 @@ const PRODUCTS = [
     inStock: true,
     deliveryInstructions: "Activated on delivery.",
     supplierReference: "JT-AUDIT-001",
+    durationDays: 30,
+    maxConcurrentSessions: 1,
   },
   {
     sku: "JT-AUD-002",
@@ -39,6 +41,8 @@ const PRODUCTS = [
     inStock: true,
     deliveryInstructions: "Activated on delivery.",
     supplierReference: "JT-AUDIT-002",
+    durationDays: 30,
+    maxConcurrentSessions: 1,
   },
 ];
 
@@ -64,6 +68,8 @@ async function main() {
         unitPrice: item.supplierCost,
         description: item.description,
         category: item.category,
+        durationDays: item.durationDays,
+        maxConcurrentSessions: item.maxConcurrentSessions,
       },
       create: {
         supplierId: supplier.id,
@@ -73,6 +79,8 @@ async function main() {
         description: item.description,
         unitPrice: item.supplierCost,
         currency: "SAR",
+        durationDays: item.durationDays,
+        maxConcurrentSessions: item.maxConcurrentSessions,
         active: true,
       },
     });

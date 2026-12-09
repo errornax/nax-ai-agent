@@ -3,13 +3,16 @@
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { LanguageSwitcher } from "@/components/i18n/LanguageSwitcher";
+import { useTranslation } from "@/components/providers/I18nProvider";
+import type { TranslationKey } from "@/lib/i18n/translations";
 
-const NAV = [
-  { href: "/storefront", label: "Home" },
-  { href: "/storefront/catalog", label: "Products" },
-  { href: "/storefront/search", label: "Search" },
-  { href: "/storefront/track", label: "Track order" },
-  { href: "/storefront/contact", label: "Support" },
+const NAV: Array<{ href: string; labelKey: TranslationKey }> = [
+  { href: "/storefront", labelKey: "store.nav.home" },
+  { href: "/storefront/catalog", labelKey: "store.nav.products" },
+  { href: "/storefront/search", labelKey: "store.nav.search" },
+  { href: "/storefront/track", labelKey: "store.nav.track" },
+  { href: "/storefront/contact", labelKey: "store.nav.support" },
 ];
 
 export function StorefrontShell({
@@ -20,18 +23,17 @@ export function StorefrontShell({
   cartItemCount: number;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const t = useTranslation();
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--nx-bg)]">
       <header className="sticky top-0 z-30 border-b border-[var(--nx-border)] bg-[var(--nx-bg)]/88 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
-          <Link href="/storefront" className="flex shrink-0 items-center gap-2.5">
-            <span className="grid h-8 w-8 place-items-center rounded-[9px] bg-[var(--nx-accent)] text-sm font-bold text-[var(--nx-accent-fg)]">
-              N
-            </span>
-            <span className="text-sm font-semibold tracking-tight text-[var(--nx-text)]">
-              NEXUS<span className="text-[var(--nx-accent)]">AI</span>
-            </span>
+          <Link
+            href="/storefront"
+            className="shrink-0 text-sm font-semibold tracking-[0.22em] text-[var(--nx-text)]"
+          >
+            {t("store.brand")}
           </Link>
 
           <nav className="hidden items-center gap-1 md:flex">
@@ -41,7 +43,7 @@ export function StorefrontShell({
                 href={item.href}
                 className="rounded-[8px] px-3 py-1.5 text-[0.8125rem] text-[var(--nx-text-secondary)] transition hover:bg-[var(--nx-surface-elevated)] hover:text-[var(--nx-text)]"
               >
-                {item.label}
+                {t(item.labelKey)}
               </Link>
             ))}
           </nav>
@@ -62,7 +64,7 @@ export function StorefrontShell({
                 <circle cx="8.25" cy="16.25" r="1" fill="currentColor" />
                 <circle cx="14.25" cy="16.25" r="1" fill="currentColor" />
               </svg>
-              <span className="hidden sm:inline">Cart</span>
+              <span className="hidden sm:inline">{t("common.cart")}</span>
               {cartItemCount > 0 && (
                 <span className="grid h-4.5 min-w-4.5 place-items-center rounded-full bg-[var(--nx-accent)] px-1 text-[0.625rem] font-semibold text-[var(--nx-accent-fg)]">
                   {cartItemCount}
@@ -70,10 +72,12 @@ export function StorefrontShell({
               )}
             </Link>
 
+            <LanguageSwitcher />
+
             <button
               type="button"
               onClick={() => setMenuOpen((value) => !value)}
-              aria-label="Menu"
+              aria-label={t("common.menu")}
               aria-expanded={menuOpen}
               className="grid h-9 w-9 place-items-center rounded-[9px] text-[var(--nx-text-muted)] transition hover:bg-[var(--nx-surface-elevated)] md:hidden"
             >
@@ -101,7 +105,7 @@ export function StorefrontShell({
                       onClick={() => setMenuOpen(false)}
                       className="block rounded-[8px] px-3 py-2 text-[0.8125rem] text-[var(--nx-text-secondary)] transition hover:bg-[var(--nx-surface-elevated)] hover:text-[var(--nx-text)]"
                     >
-                      {item.label}
+                      {t(item.labelKey)}
                     </Link>
                   </li>
                 ))}
@@ -116,17 +120,16 @@ export function StorefrontShell({
       <footer className="border-t border-[var(--nx-border)] bg-[var(--nx-bg-subtle)]">
         <div className="mx-auto grid max-w-6xl gap-8 px-4 py-10 sm:px-6 md:grid-cols-3">
           <div>
-            <p className="text-sm font-semibold text-[var(--nx-text)]">
-              NEXUS<span className="text-[var(--nx-accent)]">AI</span> CORPORATION
+            <p className="text-sm font-semibold tracking-[0.18em] text-[var(--nx-text)]">
+              {t("store.brand")}
             </p>
             <p className="mt-2 max-w-xs text-xs leading-relaxed text-[var(--nx-text-muted)]">
-              Digital products delivered under control. Every order passes through a verified,
-              audited workflow.
+              {t("store.footer")}
             </p>
           </div>
 
           <div>
-            <p className="nx-eyebrow">Shop</p>
+            <p className="nx-eyebrow">{t("common.shop")}</p>
             <ul className="mt-3 space-y-1.5 text-xs">
               {NAV.map((item) => (
                 <li key={item.href}>
@@ -134,7 +137,7 @@ export function StorefrontShell({
                     href={item.href}
                     className="text-[var(--nx-text-muted)] transition hover:text-[var(--nx-text)]"
                   >
-                    {item.label}
+                    {t(item.labelKey)}
                   </Link>
                 </li>
               ))}
@@ -142,17 +145,17 @@ export function StorefrontShell({
           </div>
 
           <div>
-            <p className="nx-eyebrow">Support</p>
+            <p className="nx-eyebrow">{t("common.support")}</p>
             <ul className="mt-3 space-y-1.5 text-xs text-[var(--nx-text-muted)]">
               <li>n.wwe5566@gmail.com</li>
-              <li>Payment by bank transfer</li>
-              <li>Secure manual reconciliation</li>
+              <li>{t("store.payByTransfer")}</li>
+              <li>{t("store.manualReconciliation")}</li>
             </ul>
           </div>
         </div>
 
         <div className="border-t border-[var(--nx-border)] px-4 py-4 text-center text-[0.6875rem] text-[var(--nx-text-subtle)]">
-          © {new Date().getFullYear()} NEXUS AI Corporation. All prices in SAR.
+          {t("store.copyright", { year: new Date().getFullYear() })}
         </div>
       </footer>
     </div>

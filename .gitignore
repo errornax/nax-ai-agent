@@ -68,3 +68,6 @@ coverage/
 .cursor/local/
 .cursorrules
 .claude/settings.local.json
+
+.vercel
+.env*

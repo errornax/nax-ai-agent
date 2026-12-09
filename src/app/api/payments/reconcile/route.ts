@@ -1,4 +1,4 @@
-import { requirePermission } from "@/modules/auth/guards";
+import { enforceApiPermission } from "@/modules/auth/guards";
 import { validateCsrfPair, readCsrfCookie } from "@/modules/auth/csrf";
 import { CSRF_HEADER_NAME } from "@/modules/auth/session";
 import {
@@ -27,7 +27,9 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid request token." }, { status: 403 });
   }
 
-  const session = await requirePermission("bank_statements.import");
+  const auth = await enforceApiPermission("bank_statements.import");
+  if (auth instanceof Response) return auth;
+  const session = auth;
 
   const [transactions, candidates] = await Promise.all([
     collectUnmatchedTransactions(),

@@ -21,7 +21,7 @@ export interface OrderRow {
   customerEmail: string;
   status: string;
   statusTone: BadgeTone;
-  totalAmount: number;
+  totalAmount: string;
   currency: string;
   createdAt: string;
 }

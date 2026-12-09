@@ -16,7 +16,15 @@
  *   - If it moved, what happens to the margin?
  */
 
-import { prisma } from "@/lib/prisma";
+import {
+  changePercent as percentMovement,
+  compareMoney,
+  moneyString,
+  priceMovedMaterially,
+  subMoney,
+} from "@/lib/money";
+import type { MoneyLike } from "@/lib/money";
+import { prisma, type Prisma } from "@/lib/prisma";
 import { writeAuditLog } from "@/lib/audit";
 import { logger } from "@/lib/logger";
 
@@ -139,7 +147,7 @@ export async function priceHistory(
 ): Promise<
   Array<{
     id: string;
-    price: number;
+    price: string;
     currency: string;
     stockStatus: string;
     checkedAt: Date;
@@ -154,7 +162,7 @@ export async function priceHistory(
 
   return snapshots.map((snapshot) => ({
     id: snapshot.id,
-    price: snapshot.price,
+    price: moneyString(snapshot.price),
     currency: snapshot.currency,
     stockStatus: snapshot.stockStatus,
     checkedAt: snapshot.checkedAt,
@@ -167,15 +175,15 @@ export async function priceHistory(
  */
 export interface PriceComparison {
   changed: boolean;
-  previousPrice: number;
-  currentPrice: number;
-  changePercent: number;
+  previousPrice: string;
+  currentPrice: string;
+  changePercent: string;
   /** The margin at the agreed price. */
-  previousMargin: number;
+  previousMargin: string;
   /** The margin at the current price. */
-  currentMargin: number;
+  currentMargin: string;
   /** The margin difference — negative when the margin has shrunk. */
-  marginDelta: number;
+  marginDelta: string;
   /** Whether the change is large enough to require a review. */
   requiresReview: boolean;
 }
@@ -188,31 +196,30 @@ export interface PriceComparison {
  * never silently purchases at a different price.
  */
 export function comparePrice(
-  previousPrice: number,
-  currentPrice: number,
-  revenueAmount: number,
+  previousPrice: MoneyLike,
+  currentPrice: MoneyLike,
+  revenueAmount: MoneyLike,
 ): PriceComparison {
-  const changePercent =
-    previousPrice === 0 ? 0 : ((currentPrice - previousPrice) / previousPrice) * 100;
+  const movement = percentMovement(previousPrice, currentPrice);
 
   // The threshold is a fraction of the price, so a small absolute change on
   // a cheap product is not treated as a material price movement.
-  const changed = Math.abs(changePercent) / 100 > PRICE_CHANGE_THRESHOLD;
+  const changed = priceMovedMaterially(previousPrice, currentPrice);
 
-  const previousMargin = revenueAmount - previousPrice;
-  const currentMargin = revenueAmount - currentPrice;
+  const previousMargin = subMoney(revenueAmount, previousPrice);
+  const currentMargin = subMoney(revenueAmount, currentPrice);
 
   return {
     changed,
-    previousPrice,
-    currentPrice,
-    changePercent,
+    previousPrice: moneyString(previousPrice),
+    currentPrice: moneyString(currentPrice),
+    changePercent: movement,
     previousMargin,
     currentMargin,
-    marginDelta: currentMargin - previousMargin,
+    marginDelta: subMoney(currentMargin, previousMargin),
     // Only a price increase needs a decision: a lower price does not put the
     // company at risk, though it is still recorded.
-    requiresReview: changed && currentPrice > previousPrice,
+    requiresReview: changed && compareMoney(currentPrice, previousPrice) > 0,
   };
 }
 
@@ -222,27 +229,32 @@ export function comparePrice(
  * The purchase is not cancelled — it is held for review, with the new margin
  * attached so the administrator can decide.
  */
-export async function recordPriceChange(input: {
-  supplierId: string;
-  externalProductId: string;
-  productId?: string | null;
-  orderId?: string | null;
-  previousPrice: number;
-  newPrice: number;
-  revenueAmount: number;
-  currency?: string;
-  actorId?: string | null;
-}) {
+type SupplierDb = Prisma.TransactionClient | typeof prisma;
+
+export async function recordPriceChange(
+  input: {
+    supplierId: string;
+    externalProductId: string;
+    productId?: string | null;
+    orderId?: string | null;
+    previousPrice: MoneyLike;
+    newPrice: MoneyLike;
+    revenueAmount: MoneyLike;
+    currency?: string;
+    actorId?: string | null;
+  },
+  db: SupplierDb = prisma,
+) {
   const comparison = comparePrice(input.previousPrice, input.newPrice, input.revenueAmount);
 
-  const change = await prisma.priceChange.create({
+  const change = await db.priceChange.create({
     data: {
       supplierId: input.supplierId,
       externalProductId: input.externalProductId,
       productId: input.productId ?? null,
       orderId: input.orderId ?? null,
-      previousPrice: input.previousPrice,
-      newPrice: input.newPrice,
+      previousPrice: moneyString(input.previousPrice),
+      newPrice: moneyString(input.newPrice),
       currency: input.currency ?? "SAR",
       changePercent: comparison.changePercent,
       action: comparison.requiresReview ? "purchase_paused" : "recorded",
@@ -264,13 +276,15 @@ export async function recordPriceChange(input: {
     actorId: input.actorId ?? null,
     detail: {
       externalProductId: input.externalProductId,
-      previousPrice: input.previousPrice,
-      newPrice: input.newPrice,
+      previousPrice: moneyString(input.previousPrice),
+      newPrice: moneyString(input.newPrice),
       changePercent: comparison.changePercent,
       marginDelta: comparison.marginDelta,
       requiresReview: comparison.requiresReview,
     },
-  });
+  },
+  db,
+  );
 
   return { change, comparison };
 }

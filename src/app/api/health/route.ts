@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { integrationStatus, appConfig } from "@/config";
+import { integrationStatus } from "@/config";
 import { logger } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
@@ -34,9 +34,8 @@ export async function GET() {
       milestone: "3 — Authentication and Authorization",
       timestamp: new Date().toISOString(),
       latencyMs: Date.now() - startedAt,
-      database: { status: database, error: databaseError },
+      database: { status: database },
       integrations,
-      administratorEmail: appConfig.administratorEmail,
     },
     { status: healthy ? 200 : 503, headers: { "Cache-Control": "no-store" } },
   );

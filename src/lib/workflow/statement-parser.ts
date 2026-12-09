@@ -11,6 +11,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { moneyDiffersByMoreThan, type MoneyLike } from "../money";
 import { AMOUNT_TOLERANCE } from "./reconciliation";
 
 export interface ParsedTransaction {
@@ -427,6 +428,6 @@ export function hashStatement(content: string): string {
  * Check whether a received amount agrees with the expected amount.
  * A shortfall or overpayment is a mismatch, not a match.
  */
-export function amountsAgree(received: number, expected: number): boolean {
-  return Math.abs(received - expected) <= AMOUNT_TOLERANCE;
+export function amountsAgree(received: MoneyLike, expected: MoneyLike): boolean {
+  return !moneyDiffersByMoreThan(received, expected, AMOUNT_TOLERANCE);
 }

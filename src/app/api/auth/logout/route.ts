@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 export async function POST() {
   const session = await getSession();
 
-  await logout(session?.sid, session?.sub);
+  await logout(session?.sid, session?.sub, session?.employeeId ?? null);
 
   const store = await cookies();
   store.delete(SESSION_COOKIE_NAME);

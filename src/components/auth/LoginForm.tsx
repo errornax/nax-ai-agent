@@ -1,11 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { useI18n } from "@/components/providers/I18nProvider";
-import { CSRF_HEADER_NAME } from "@/modules/auth/cookie-names";
+import { CSRF_HEADER_NAME, LOGIN_CSRF_COOKIE_NAME } from "@/modules/auth/cookie-names";
+import { ensureBrowserCsrf, refreshBrowserCsrf } from "@/modules/auth/double-submit";
+import { useFormat } from "@/components/providers/useFormat";
+import { useTranslation } from "@/components/providers/I18nProvider";
+import { LanguageSwitcher } from "@/components/i18n/LanguageSwitcher";
 
 /**
  * Administrator sign-in form.
@@ -17,79 +20,96 @@ import { CSRF_HEADER_NAME } from "@/modules/auth/cookie-names";
  * The request carries a CSRF token, so a cross-site page cannot force a
  * visitor into a session they did not start.
  */
+const LOGIN_CSRF_PATH = "/api/auth/login";
+
+interface LoginPayload {
+  ok?: boolean;
+  error?: string;
+  retryAfterSeconds?: number;
+}
+
+function isInvalidToken(status: number, error: string | undefined): boolean {
+  return status === 403 && typeof error === "string" && error.startsWith("Invalid request token");
+}
+
+async function readLoginPayload(response: Response): Promise<LoginPayload> {
+  try {
+    return (await response.json()) as LoginPayload;
+  } catch {
+    return {};
+  }
+}
+
 export function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { locale } = useI18n();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [csrfToken, setCsrfToken] = useState<string | null>(null);
+  const { apiError } = useFormat();
+  const t = useTranslation();
 
-  const nextPath = searchParams.get("next") ?? "/";
+  const nextPath = searchParams.get("next") ?? "/dashboard";
   const reason = searchParams.get("reason");
 
-  // The pre-login CSRF token is fetched once and echoed on the sign-in
-  // request. It is also read straight from the cookie, which is set as a
-  // side-effect of the fetch.
-  const loadToken = useCallback(async () => {
-    try {
-      const response = await fetch("/api/auth/login", {
-        credentials: "same-origin",
-        cache: "no-store",
-      });
-      if (!response.ok) return;
-      const payload = (await response.json()) as { token?: string };
-      if (payload.token) setCsrfToken(payload.token);
-    } catch {
-      // The request will fail loudly at the server if the token is required.
-    }
+  // Warm the cookie before the user submits. The value that is sent is read
+  // from the cookie at submit time, not from this request's JSON body.
+  useEffect(() => {
+    void ensureBrowserCsrf(LOGIN_CSRF_COOKIE_NAME, LOGIN_CSRF_PATH);
   }, []);
 
-  useEffect(() => {
-    void loadToken();
-  }, [loadToken]);
+  async function postLogin(token: string): Promise<Response> {
+    return fetch(LOGIN_CSRF_PATH, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        [CSRF_HEADER_NAME]: token,
+      },
+      credentials: "same-origin",
+      cache: "no-store",
+      body: JSON.stringify({ email, password }),
+    });
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
     setSubmitting(true);
 
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-
-    if (csrfToken) {
-      headers[CSRF_HEADER_NAME] = csrfToken;
-    }
-
     try {
-      const response = await fetch("/api/auth/login", {
-        method: "POST",
-        headers,
-        credentials: "same-origin",
-        body: JSON.stringify({ email, password }),
-      });
+      let token = await ensureBrowserCsrf(LOGIN_CSRF_COOKIE_NAME, LOGIN_CSRF_PATH);
 
-      const payload = (await response.json()) as {
-        ok?: boolean;
-        error?: string;
-        retryAfterSeconds?: number;
-      };
+      if (!token) {
+        setError(t("error.api.invalidTokenReload"));
+        setSubmitting(false);
+        return;
+      }
+
+      let response = await postLogin(token);
+      let payload = await readLoginPayload(response);
+
+      // One refresh of the login token. Sign-in is not a financial,
+      // purchase, approval, or delivery operation. A second refusal stops.
+      if (isInvalidToken(response.status, payload.error)) {
+        token = await refreshBrowserCsrf(LOGIN_CSRF_COOKIE_NAME, LOGIN_CSRF_PATH);
+        if (token) {
+          response = await postLogin(token);
+          payload = await readLoginPayload(response);
+        }
+      }
 
       if (!response.ok || !payload.ok) {
-        setError(payload.error ?? "Sign-in failed.");
+        setError(apiError(payload.error) ?? t("auth.failed"));
         setSubmitting(false);
-        // The token may have been rotated or expired — fetch a fresh one so
-        // the next attempt is not refused for the same reason.
-        void loadToken();
         return;
       }
 
       router.replace(nextPath);
       router.refresh();
     } catch {
-      setError("Could not reach the server. Check your connection and try again.");
+      setError(t("auth.offline"));
       setSubmitting(false);
     }
   }
@@ -97,26 +117,27 @@ export function LoginForm() {
   return (
     <div className="w-full max-w-sm">
       <div className="mb-7 text-center">
+        <div className="mb-4 flex justify-center">
+          <LanguageSwitcher />
+        </div>
         <span className="mx-auto grid h-11 w-11 place-items-center rounded-[13px] bg-[var(--nx-accent)] text-base font-bold text-[var(--nx-accent-fg)]">
           N
         </span>
         <h1 className="mt-4 text-lg font-semibold tracking-tight text-[var(--nx-text)]">
-          Administrator sign-in
+          {t("auth.title")}
         </h1>
-        <p className="mt-1.5 text-sm text-[var(--nx-text-muted)]">
-          NEXUS AI Corporation operations console
-        </p>
+        <p className="mt-1.5 text-sm text-[var(--nx-text-muted)]">{t("auth.subtitle")}</p>
       </div>
 
       {reason === "revoked" && (
         <div className="mb-4 rounded-[10px] border border-[var(--nx-warning-border)] bg-[var(--nx-warning-muted)] px-3.5 py-2.5 text-xs text-[var(--nx-warning)]">
-          Your session has ended. Please sign in again.
+          {t("auth.revoked")}
         </div>
       )}
 
       {reason === "inactive" && (
         <div className="mb-4 rounded-[10px] border border-[var(--nx-error-border)] bg-[var(--nx-error-muted)] px-3.5 py-2.5 text-xs text-[var(--nx-error)]">
-          This account is not active. Contact the system owner.
+          {t("auth.inactive")}
         </div>
       )}
 
@@ -124,7 +145,7 @@ export function LoginForm() {
         <Input
           type="email"
           name="email"
-          label="Email"
+          label={t("common.email")}
           dir="ltr"
           autoComplete="username"
           required
@@ -136,7 +157,7 @@ export function LoginForm() {
         <Input
           type="password"
           name="password"
-          label="Password"
+          label={t("common.password")}
           dir="ltr"
           autoComplete="current-password"
           required
@@ -161,12 +182,12 @@ export function LoginForm() {
           fullWidth
           loading={submitting}
         >
-          Sign in
+          {t("auth.submit")}
         </Button>
       </form>
 
       <p className="mt-6 text-center text-[0.6875rem] leading-relaxed text-[var(--nx-text-subtle)]">
-        Failed sign-in attempts are recorded and rate limited. All activity is audited.
+        {t("auth.footnote")}
       </p>
     </div>
   );

@@ -1,7 +1,7 @@
 /**
  * Procurement.
  *
- * The workflow Michael Carter owns:
+ * The workflow Salem owns:
  *
  *   1. Receive an administrator-approved customer order.
  *   2. Confirm the supplier product.
@@ -20,10 +20,23 @@
  * purchase is never executed automatically.
  */
 
+import {
+  addMoney,
+  compareMoney,
+  marginPercent,
+  moneyIsZero,
+  moneyString,
+  mulMoney,
+  percentString,
+  subMoney,
+  sumMoney,
+} from "@/lib/money";
+import type { MoneyLike } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
 import { writeAuditLog } from "@/lib/audit";
 import { logger } from "@/lib/logger";
 import { transitionOrder } from "@/lib/services/order-service";
+import { OrderLockError, withOrderWriteLock } from "@/lib/services/order-write-lock";
 import { hasApproval } from "@/lib/workflow/approvals";
 import { comparePrice, recordPriceChange } from "@/lib/services/supplier-service";
 
@@ -67,11 +80,11 @@ export interface CreatePurchaseRequestInput {
  */
 export interface PurchaseSummary {
   quantity: number;
-  unitCost: number;
-  totalCost: number;
-  revenueAmount: number;
-  expectedProfit: number;
-  marginPercent: number;
+  unitCost: string;
+  totalCost: string;
+  revenueAmount: string;
+  expectedProfit: string;
+  marginPercent: string;
   currency: string;
 }
 
@@ -84,22 +97,21 @@ export interface PurchaseSummary {
  */
 export function calculatePurchaseSummary(input: {
   quantity: number;
-  unitCost: number;
-  revenueAmount: number;
+  unitCost: MoneyLike;
+  revenueAmount: MoneyLike;
   currency: string;
 }): PurchaseSummary {
-  const totalCost = Number((input.unitCost * input.quantity).toFixed(2));
-  const expectedProfit = Number((input.revenueAmount - totalCost).toFixed(2));
-  const marginPercent =
-    input.revenueAmount === 0 ? 0 : Number(((expectedProfit / input.revenueAmount) * 100).toFixed(2));
+  const totalCost = mulMoney(input.unitCost, input.quantity);
+  const revenueAmount = moneyString(input.revenueAmount);
+  const expectedProfit = subMoney(revenueAmount, totalCost);
 
   return {
     quantity: input.quantity,
-    unitCost: input.unitCost,
+    unitCost: moneyString(input.unitCost),
     totalCost,
-    revenueAmount: input.revenueAmount,
+    revenueAmount,
     expectedProfit,
-    marginPercent,
+    marginPercent: marginPercent(expectedProfit, revenueAmount),
     currency: input.currency,
   };
 }
@@ -113,22 +125,6 @@ export function calculatePurchaseSummary(input: {
 export async function createPurchaseRequest(
   input: CreatePurchaseRequestInput,
 ): Promise<{ requestId: string; purchaseId: string; summary: PurchaseSummary }> {
-  const order = await prisma.order.findUnique({
-    where: { id: input.orderId },
-    include: { approvals: true, items: true },
-  });
-
-  if (!order) {
-    throw new ProcurementError("That order does not exist.");
-  }
-
-  // The payment must have been approved before a purchase is prepared.
-  if (!hasApproval(order.approvals, "payment_approval")) {
-    throw new ProcurementError(
-      "The payment for this order has not been approved, so a purchase cannot be prepared.",
-    );
-  }
-
   if (input.quantity < 1) {
     throw new ProcurementError("The quantity must be at least one.");
   }
@@ -137,109 +133,132 @@ export async function createPurchaseRequest(
     throw new ProcurementError("A valid supplier cost is required.");
   }
 
-  // The revenue is what the customer was charged for the same items.
-  const revenueAmount = order.items
-    .filter((item) => item.productId === input.productId)
-    .reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
-
-  const currency = input.currency ?? order.currency;
-
-  const summary = calculatePurchaseSummary({
-    quantity: input.quantity,
-    unitCost: input.unitCost,
-    revenueAmount: revenueAmount || order.totalAmount,
-    currency,
-  });
-
-  const purchase = await prisma.purchase.create({
-    data: {
-      orderId: order.id,
-      supplierId: input.supplierId,
-      productId: input.productId,
-      quantity: input.quantity,
-      unitCost: input.unitCost,
-      unitPrice: input.unitCost,
-      amount: summary.totalCost,
-      currency,
-      expectedProfit: summary.expectedProfit,
-      status: "prepared",
-      evidence: JSON.stringify({
-        externalProductId: input.externalProductId,
-        supplierReference: input.supplierReference ?? null,
-        ...(input.evidence ?? {}),
-      }),
-    },
-  });
-
-  const request = await prisma.purchaseRequest.create({
-    data: {
-      orderId: order.id,
-      purchaseId: purchase.id,
-      supplierId: input.supplierId,
-      productId: input.productId,
-      quantity: input.quantity,
-      unitCost: input.unitCost,
-      currency,
-      totalCost: summary.totalCost,
-      revenueAmount: summary.revenueAmount,
-      expectedProfit: summary.expectedProfit,
-      marginPercent: summary.marginPercent,
-      status: "pending",
-      rationale: input.rationale ?? null,
-      evidence: JSON.stringify({
-        externalProductId: input.externalProductId,
-        supplierReference: input.supplierReference ?? null,
-        ...(input.evidence ?? {}),
-      }),
-      requestedById: input.requestedById ?? null,
-    },
-  });
-
-  await writeAuditLog({
-    entityType: "PurchaseRequest",
-    entityId: request.id,
-    orderId: order.id,
-    action: "purchase.requested",
-    actorId: input.requestedById ?? null,
-    detail: {
-      supplierId: input.supplierId,
-      productId: input.productId,
-      quantity: input.quantity,
-      unitCost: input.unitCost,
-      totalCost: summary.totalCost,
-      expectedProfit: summary.expectedProfit,
-      marginPercent: summary.marginPercent,
-      currency,
-    },
-  });
-
-  logger.info("Purchase request raised", {
-    orderId: order.id,
-    totalCost: summary.totalCost,
-    expectedProfit: summary.expectedProfit,
-  });
-
-  // The order moves into the purchase-approval gate.
-  //
-  // The state machine requires the supplier-research stages to be walked
-  // through in order: the product is checked with the supplier, confirmed as
-  // available, and only then can a purchase be prepared and submitted for
-  // approval. Advancing only the stages that are actually missing keeps the
-  // recorded history honest.
-  const advanceTo = async (target: string) => {
-    const route = ROUTE_TO_PURCHASE_APPROVAL[order.status];
-    if (!route) return;
-
-    for (const status of route) {
-      await transitionOrder(order.id, status as never, {
-        actorId: input.requestedById ?? null,
+  try {
+    const created = await withOrderWriteLock(input.orderId, async (tx) => {
+      const order = await tx.order.findUnique({
+        where: { id: input.orderId },
+        include: { approvals: true, items: true },
       });
+
+      if (!order) {
+        throw new ProcurementError("That order does not exist.");
+      }
+
+      // The payment must have been approved before a purchase is prepared.
+      // The check is repeated on the locked row so a revoked approval cannot
+      // race a request into the database.
+      if (!hasApproval(order.approvals, "payment_approval")) {
+        throw new ProcurementError(
+          "The payment for this order has not been approved, so a purchase cannot be prepared.",
+        );
+      }
+
+      const revenueAmount = sumMoney(
+        order.items
+          .filter((item) => item.productId === input.productId)
+          .map((item) => mulMoney(item.unitPrice, item.quantity)),
+      );
+      const currency = input.currency ?? order.currency;
+      const unitCost = moneyString(input.unitCost);
+      const summary = calculatePurchaseSummary({
+        quantity: input.quantity,
+        unitCost,
+        revenueAmount: moneyIsZero(revenueAmount) ? order.totalAmount : revenueAmount,
+        currency,
+      });
+      const evidence = JSON.stringify({
+        externalProductId: input.externalProductId,
+        supplierReference: input.supplierReference ?? null,
+        ...(input.evidence ?? {}),
+      });
+
+      const purchase = await tx.purchase.create({
+        data: {
+          orderId: order.id,
+          supplierId: input.supplierId,
+          productId: input.productId,
+          quantity: input.quantity,
+          unitCost,
+          unitPrice: unitCost,
+          amount: summary.totalCost,
+          currency,
+          expectedProfit: summary.expectedProfit,
+          status: "prepared",
+          evidence,
+        },
+      });
+
+      const request = await tx.purchaseRequest.create({
+        data: {
+          orderId: order.id,
+          purchaseId: purchase.id,
+          supplierId: input.supplierId,
+          productId: input.productId,
+          quantity: input.quantity,
+          unitCost,
+          currency,
+          totalCost: summary.totalCost,
+          revenueAmount: summary.revenueAmount,
+          expectedProfit: summary.expectedProfit,
+          marginPercent: summary.marginPercent,
+          status: "pending",
+          rationale: input.rationale ?? null,
+          evidence,
+          requestedById: input.requestedById ?? null,
+        },
+      });
+
+      await writeAuditLog(
+        {
+          entityType: "PurchaseRequest",
+          entityId: request.id,
+          orderId: order.id,
+          action: "purchase.requested",
+          actorId: input.requestedById ?? null,
+          detail: {
+            supplierId: input.supplierId,
+            productId: input.productId,
+            quantity: input.quantity,
+            unitCost,
+            totalCost: summary.totalCost,
+            expectedProfit: summary.expectedProfit,
+            marginPercent: summary.marginPercent,
+            currency,
+          },
+        },
+        tx,
+      );
+
+      // The missing supplier-research stages are walked inside this same
+      // transaction. A later transition failure removes the request as well.
+      // A second request for another product stays legal: nothing here adds a
+      // uniqueness rule.
+      const route = ROUTE_TO_PURCHASE_APPROVAL[order.status];
+      if (route) {
+        for (const status of route) {
+          await transitionOrder(order.id, status as never, {
+            actorId: input.requestedById ?? null,
+            tx,
+          });
+        }
+      }
+
+      return { requestId: request.id, purchaseId: purchase.id, summary };
+    });
+
+    logger.info("Purchase request raised", {
+      orderId: input.orderId,
+      totalCost: created.summary.totalCost,
+      expectedProfit: created.summary.expectedProfit,
+    });
+
+    return created;
+  } catch (error) {
+    if (error instanceof OrderLockError) {
+      throw new ProcurementError("That order does not exist.");
     }
-  };
-
-  await advanceTo("AWAITING_PURCHASE_APPROVAL");
-
-  return { requestId: request.id, purchaseId: purchase.id, summary };
+    throw error;
+  }
 }
 
 /**
@@ -269,115 +288,147 @@ export async function recheckPriceBeforeExecution(input: {
 }): Promise<{
   priceChanged: boolean;
   requiresReview: boolean;
-  request: { id: string; status: string; totalCost: number; expectedProfit: number } | null;
+  request: { id: string; status: string; totalCost: string; expectedProfit: string } | null;
 }> {
-  const request = await prisma.purchaseRequest.findUnique({
+  const located = await prisma.purchaseRequest.findUnique({
     where: { id: input.purchaseRequestId },
-    include: { purchase: true, order: true },
+    select: { orderId: true },
   });
 
-  if (!request) {
+  if (!located) {
     throw new ProcurementError("That purchase request does not exist.");
   }
 
-  const comparison = comparePrice(
-    request.unitCost,
-    input.currentUnitCost,
-    request.revenueAmount,
-  );
+  let paused: { purchaseRequestId: string; previousUnitCost: string; newUnitCost: string } | null = null;
 
-  if (!comparison.changed) {
-    return {
-      priceChanged: false,
-      requiresReview: false,
-      request: {
+  try {
+    const result = await withOrderWriteLock(located.orderId, async (tx) => {
+      const request = await tx.purchaseRequest.findUnique({
+        where: { id: input.purchaseRequestId },
+        include: { purchase: true, order: true },
+      });
+
+      if (!request) {
+        throw new ProcurementError("That purchase request does not exist.");
+      }
+
+      // The price decision uses the locked row. A recheck that already
+      // applied this cost, or a movement below the existing threshold, does
+      // not pause the purchase again.
+      const comparison = comparePrice(
+        request.unitCost,
+        input.currentUnitCost,
+        request.revenueAmount,
+      );
+      const unchanged = {
         id: request.id,
         status: request.status,
-        totalCost: request.totalCost,
-        expectedProfit: request.expectedProfit,
-      },
-    };
+        totalCost: moneyString(request.totalCost),
+        expectedProfit: moneyString(request.expectedProfit),
+      };
+
+      if (!comparison.changed) {
+        return { priceChanged: false, requiresReview: false, request: unchanged };
+      }
+
+      const externalProductId = String(
+        (JSON.parse(request.evidence || "{}") as { externalProductId?: string }).externalProductId ??
+          request.productId ??
+          "unknown",
+      );
+
+      await recordPriceChange(
+        {
+          supplierId: request.supplierId,
+          externalProductId,
+          productId: request.productId,
+          orderId: request.orderId,
+          previousPrice: request.unitCost,
+          newPrice: input.currentUnitCost,
+          revenueAmount: request.revenueAmount,
+          currency: request.currency,
+          actorId: input.actorId ?? null,
+        },
+        tx,
+      );
+
+      if (!comparison.requiresReview) {
+        return { priceChanged: true, requiresReview: false, request: unchanged };
+      }
+
+      const unitCost = moneyString(input.currentUnitCost);
+      const totalCost = mulMoney(unitCost, request.quantity);
+
+      await tx.purchaseRequest.update({
+        where: { id: request.id },
+        data: {
+          status: "paused",
+          unitCost,
+          totalCost,
+          expectedProfit: comparison.currentMargin,
+          marginPercent: marginPercent(comparison.currentMargin, request.revenueAmount),
+        },
+      });
+
+      await tx.purchase.update({
+        where: { id: request.purchaseId },
+        data: {
+          status: "paused",
+          unitCost,
+          unitPrice: unitCost,
+          amount: totalCost,
+          expectedProfit: comparison.currentMargin,
+        },
+      });
+
+      await writeAuditLog(
+        {
+          entityType: "PurchaseRequest",
+          entityId: request.id,
+          orderId: request.orderId,
+          action: "purchase.paused_price_changed",
+          actorId: input.actorId ?? null,
+          detail: {
+            previousUnitCost: moneyString(request.unitCost),
+            newUnitCost: unitCost,
+            changePercent: comparison.changePercent,
+            previousProfit: comparison.previousMargin,
+            newProfit: comparison.currentMargin,
+            marginDelta: comparison.marginDelta,
+          },
+        },
+        tx,
+      );
+
+      paused = {
+        purchaseRequestId: request.id,
+        previousUnitCost: moneyString(request.unitCost),
+        newUnitCost: unitCost,
+      };
+
+      return {
+        priceChanged: true,
+        requiresReview: true,
+        request: {
+          id: request.id,
+          status: "paused",
+          totalCost,
+          expectedProfit: comparison.currentMargin,
+        },
+      };
+    });
+
+    if (paused) {
+      logger.warn("Purchase paused because the supplier price changed", paused);
+    }
+
+    return result;
+  } catch (error) {
+    if (error instanceof OrderLockError) {
+      throw new ProcurementError("That purchase request does not exist.");
+    }
+    throw error;
   }
-
-  await recordPriceChange({
-    supplierId: request.supplierId,
-    externalProductId: String(
-      (JSON.parse(request.evidence || "{}") as { externalProductId?: string }).externalProductId ??
-        request.productId ??
-        "unknown",
-    ),
-    productId: request.productId,
-    orderId: request.orderId,
-    previousPrice: request.unitCost,
-    newPrice: input.currentUnitCost,
-    revenueAmount: request.revenueAmount,
-    currency: request.currency,
-    actorId: input.actorId ?? null,
-  });
-
-  if (comparison.requiresReview) {
-    // The purchase is paused. It is not cancelled, and it is not executed at
-    // the new price.
-    await prisma.purchaseRequest.update({
-      where: { id: request.id },
-      data: {
-        status: "paused",
-        unitCost: input.currentUnitCost,
-        totalCost: Number((input.currentUnitCost * request.quantity).toFixed(2)),
-        expectedProfit: comparison.currentMargin,
-        marginPercent:
-          request.revenueAmount === 0
-            ? 0
-            : Number(((comparison.currentMargin / request.revenueAmount) * 100).toFixed(2)),
-      },
-    });
-
-    await prisma.purchase.update({
-      where: { id: request.purchaseId },
-      data: {
-        status: "paused",
-        unitCost: input.currentUnitCost,
-        unitPrice: input.currentUnitCost,
-        amount: Number((input.currentUnitCost * request.quantity).toFixed(2)),
-        expectedProfit: comparison.currentMargin,
-      },
-    });
-
-    await writeAuditLog({
-      entityType: "PurchaseRequest",
-      entityId: request.id,
-      orderId: request.orderId,
-      action: "purchase.paused_price_changed",
-      actorId: input.actorId ?? null,
-      detail: {
-        previousUnitCost: request.unitCost,
-        newUnitCost: input.currentUnitCost,
-        changePercent: comparison.changePercent,
-        previousProfit: comparison.previousMargin,
-        newProfit: comparison.currentMargin,
-        marginDelta: comparison.marginDelta,
-      },
-    });
-
-    logger.warn("Purchase paused because the supplier price changed", {
-      purchaseRequestId: request.id,
-      previousUnitCost: request.unitCost,
-      newUnitCost: input.currentUnitCost,
-    });
-  }
-
-  return {
-    priceChanged: true,
-    requiresReview: comparison.requiresReview,
-    request: {
-      id: request.id,
-      status: comparison.requiresReview ? "paused" : request.status,
-      totalCost: comparison.requiresReview
-        ? Number((input.currentUnitCost * request.quantity).toFixed(2))
-        : request.totalCost,
-      expectedProfit: comparison.requiresReview ? comparison.currentMargin : request.expectedProfit,
-    },
-  };
 }
 
 /**
@@ -426,20 +477,13 @@ export async function recordPurchaseExecution(input: {
   evidence?: Record<string, unknown>;
   actorId?: string | null;
 }): Promise<void> {
-  const request = await prisma.purchaseRequest.findUnique({
+  const located = await prisma.purchaseRequest.findUnique({
     where: { id: input.purchaseRequestId },
-    include: { purchase: true, order: true },
+    select: { orderId: true },
   });
 
-  if (!request) {
+  if (!located) {
     throw new ProcurementError("That purchase request does not exist.");
-  }
-
-  const { allowed, reasons } = await canExecutePurchase(input.purchaseRequestId);
-  if (!allowed) {
-    throw new ProcurementError(
-      `This purchase cannot be recorded as executed: ${reasons.join(" ")}`,
-    );
   }
 
   if (!input.externalReference.trim()) {
@@ -448,50 +492,88 @@ export async function recordPurchaseExecution(input: {
     );
   }
 
-  const executedAt = new Date();
+  const externalReference = input.externalReference.trim();
 
-  await prisma.purchase.update({
-    where: { id: request.purchaseId },
-    data: {
-      status: "executed",
-      externalReference: input.externalReference.trim(),
-      executedAt,
-      authorizedAt: executedAt,
-      authorizedById: input.actorId ?? null,
-      evidence: JSON.stringify({
-        ...(JSON.parse(request.purchase.evidence || "{}") as Record<string, unknown>),
-        ...(input.evidence ?? {}),
-      }),
-    },
-  });
-
-  await prisma.purchaseRequest.update({
-    where: { id: request.id },
-    data: { status: "executed" },
-  });
-
-  // The order advances to PURCHASE_COMPLETED, which is where quality
-  // control picks the work up. Without this the order would stall at
-  // PURCHASE_APPROVED with the money already spent.
-  if (request.order.status === "PURCHASE_APPROVED") {
-    await transitionOrder(request.orderId, "PURCHASE_COMPLETED", {
-      actorId: input.actorId ?? null,
-      detail: { externalReference: input.externalReference.trim() },
+  await withOrderWriteLock(located.orderId, async (tx) => {
+    const request = await tx.purchaseRequest.findUnique({
+      where: { id: input.purchaseRequestId },
+      include: { purchase: true, order: { include: { approvals: true } } },
     });
-  }
 
-  await writeAuditLog({
-    entityType: "Purchase",
-    entityId: request.purchaseId,
-    orderId: request.orderId,
-    action: "purchase.executed",
-    actorId: input.actorId ?? null,
-    detail: { externalReference: input.externalReference.trim() },
+    if (!request) {
+      throw new ProcurementError("That purchase request does not exist.");
+    }
+
+    if (
+      request.status === "executed" &&
+      request.purchase.externalReference === externalReference
+    ) {
+      return;
+    }
+
+    const reasons: string[] = [];
+    if (request.status !== "approved") {
+      reasons.push(`The purchase request is "${request.status}", not approved.`);
+    }
+    if (!hasApproval(request.order.approvals, "payment_approval")) {
+      reasons.push("The payment has not been approved.");
+    }
+    if (!hasApproval(request.order.approvals, "purchase_approval")) {
+      reasons.push("The purchase has not been approved by an administrator.");
+    }
+    if (reasons.length > 0) {
+      throw new ProcurementError(
+        `This purchase cannot be recorded as executed: ${reasons.join(" ")}`,
+      );
+    }
+
+    const executedAt = new Date();
+    const priorEvidence = JSON.parse(request.purchase.evidence || "{}") as Record<string, unknown>;
+
+    await tx.purchase.update({
+      where: { id: request.purchaseId },
+      data: {
+        status: "executed",
+        externalReference,
+        executedAt,
+        authorizedAt: executedAt,
+        authorizedById: input.actorId ?? null,
+        evidence: JSON.stringify({
+          ...priorEvidence,
+          ...(input.evidence ?? {}),
+        }),
+      },
+    });
+
+    await tx.purchaseRequest.update({
+      where: { id: request.id },
+      data: { status: "executed" },
+    });
+
+    if (request.order.status === "PURCHASE_APPROVED") {
+      await transitionOrder(request.orderId, "PURCHASE_COMPLETED", {
+        actorId: input.actorId ?? null,
+        detail: { externalReference },
+        tx,
+      });
+    }
+
+    await writeAuditLog(
+      {
+        entityType: "Purchase",
+        entityId: request.purchaseId,
+        orderId: request.orderId,
+        action: "purchase.executed",
+        actorId: input.actorId ?? null,
+        detail: { externalReference },
+      },
+      tx,
+    );
   });
 
   logger.info("Purchase execution recorded", {
-    purchaseRequestId: request.id,
-    externalReference: input.externalReference,
+    purchaseRequestId: input.purchaseRequestId,
+    externalReference,
   });
 }
 
@@ -499,14 +581,23 @@ export async function recordPurchaseExecution(input: {
  * The purchase requests awaiting an administrator decision.
  */
 export async function listPurchaseRequests(status?: PurchaseRequestStatus) {
-  return prisma.purchaseRequest.findMany({
+  const requests = await prisma.purchaseRequest.findMany({
     include: {
       supplier: { select: { name: true } },
       order: { select: { id: true, reference: true, status: true } },
-      requester: { select: { name: true } },
-      decider: { select: { name: true } },
+      requester: { select: { name: true, role: true } },
+      decider: { select: { name: true, role: true } },
     },
     where: status ? { status } : undefined,
     orderBy: { createdAt: "asc" },
   });
+
+  return requests.map((request) => ({
+    ...request,
+    unitCost: moneyString(request.unitCost),
+    totalCost: moneyString(request.totalCost),
+    revenueAmount: moneyString(request.revenueAmount),
+    expectedProfit: moneyString(request.expectedProfit),
+    marginPercent: request.marginPercent == null ? null : percentString(request.marginPercent),
+  }));
 }

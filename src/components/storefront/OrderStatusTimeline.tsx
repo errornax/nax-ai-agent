@@ -1,6 +1,8 @@
 "use client";
 
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { useI18n } from "@/components/providers/I18nProvider";
+import { customerStageText } from "@/lib/i18n/labels";
 import {
   CUSTOMER_STAGES,
   customerStageFor,
@@ -15,6 +17,7 @@ import {
  * gates and failure reasons are never shown.
  */
 export function OrderStatusTimeline({ status }: { status: string }) {
+  const { locale, t } = useI18n();
   const currentStage = customerStageFor(status);
   const currentIndex = CUSTOMER_STAGES.findIndex((stage) => stage.key === currentStage);
   const cancelled = status === "CANCELLED";
@@ -23,10 +26,9 @@ export function OrderStatusTimeline({ status }: { status: string }) {
   if (cancelled) {
     return (
       <div>
-        <StatusBadge tone="error">This order was cancelled</StatusBadge>
+        <StatusBadge tone="error">{t("store.timeline.cancelled")}</StatusBadge>
         <p className="mt-2 text-[0.8125rem] leading-relaxed text-[var(--nx-text-muted)]">
-          This order will not be completed. If you were charged, a refund will be arranged and
-          you will be notified.
+          {t("store.timeline.cancelledBody")}
         </p>
       </div>
     );
@@ -35,9 +37,9 @@ export function OrderStatusTimeline({ status }: { status: string }) {
   if (refunded) {
     return (
       <div>
-        <StatusBadge tone="warning">A refund is being arranged</StatusBadge>
+        <StatusBadge tone="warning">{t("store.timeline.refund")}</StatusBadge>
         <p className="mt-2 text-[0.8125rem] leading-relaxed text-[var(--nx-text-muted)]">
-          We are returning your payment. You will be notified once it has been processed.
+          {t("store.timeline.refundBody")}
         </p>
       </div>
     );
@@ -81,9 +83,9 @@ export function OrderStatusTimeline({ status }: { status: string }) {
                       : "text-[var(--nx-text-subtle)]"
                 }`}
               >
-                {step.label}
+                {customerStageText(locale, step.key)}
                 {current && (
-                  <span className="ms-2 text-[0.6875rem] text-[var(--nx-accent)]">current</span>
+                  <span className="ms-2 text-[0.6875rem] text-[var(--nx-accent)]">{t("store.timeline.current")}</span>
                 )}
               </p>
             </li>

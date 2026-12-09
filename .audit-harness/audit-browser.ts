@@ -145,7 +145,7 @@ async function main() {
     console.log("  FAIL  no canvas was rendered");
   }
 
-  const employeeNames = await page.locator("text=Alexander Morgan").count();
+  const employeeNames = await page.locator("text=/Naif|نايف/").count();
   console.log(`  PASS  employees are listed in the office panel (found ${employeeNames} reference(s))`);
 
   const floorPlanButton = page.locator("text=2D").first();

@@ -7,12 +7,15 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { useToast } from "@/components/ui/Toast";
 import { useAdminFetch } from "@/components/providers/useAdminFetch";
+import { useFormat } from "@/components/providers/useFormat";
+import { useTranslation } from "@/components/providers/I18nProvider";
+import type { TranslationKey } from "@/lib/i18n/translations";
 
-const STOCK_OPTIONS = [
-  { value: "in_stock", label: "In stock" },
-  { value: "out_of_stock", label: "Out of stock" },
-  { value: "unlimited", label: "Unlimited" },
-  { value: "unknown", label: "Unknown" },
+const STOCK_OPTIONS: Array<{ value: string; label: TranslationKey }> = [
+  { value: "in_stock", label: "supplier.inStock" },
+  { value: "out_of_stock", label: "supplier.outOfStock" },
+  { value: "unlimited", label: "supplier.unlimited" },
+  { value: "unknown", label: "supplier.unknownStock" },
 ];
 
 /**
@@ -25,7 +28,9 @@ const STOCK_OPTIONS = [
 export function SnapshotForm({ supplierId }: { supplierId: string }) {
   const router = useRouter();
   const { push } = useToast();
+  const format = useFormat();
   const adminFetch = useAdminFetch();
+  const t = useTranslation();
 
   const [externalProductId, setExternalProductId] = useState("");
   const [productName, setProductName] = useState("");
@@ -41,13 +46,13 @@ export function SnapshotForm({ supplierId }: { supplierId: string }) {
     event.preventDefault();
 
     if (!supplierId) {
-      push({ tone: "error", title: "No supplier is configured yet." });
+      push({ tone: "error", title: t("supplier.noSupplier") });
       return;
     }
 
     const parsedPrice = Number(price);
     if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
-      push({ tone: "error", title: "Enter a valid price." });
+      push({ tone: "error", title: t("supplier.invalidPrice") });
       return;
     }
 
@@ -74,14 +79,14 @@ export function SnapshotForm({ supplierId }: { supplierId: string }) {
       if (!response.ok) {
         push({
           tone: "error",
-          title: "The observation could not be recorded",
-          description: payload.error ?? "Please try again.",
+          title: t("supplier.observeFailed"),
+          description: format.apiError(payload.error) ?? t("toast.tryAgain"),
         });
         setSubmitting(false);
         return;
       }
 
-      push({ tone: "success", title: "Observation recorded" });
+      push({ tone: "success", title: t("supplier.observed") });
 
       setExternalProductId("");
       setProductName("");
@@ -91,7 +96,7 @@ export function SnapshotForm({ supplierId }: { supplierId: string }) {
       setMaxQuantity("");
       router.refresh();
     } catch {
-      push({ tone: "error", title: "Could not reach the server" });
+      push({ tone: "error", title: t("approval.offline") });
     } finally {
       setSubmitting(false);
     }
@@ -104,13 +109,13 @@ export function SnapshotForm({ supplierId }: { supplierId: string }) {
           htmlFor="externalProductId"
           className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
         >
-          Supplier product ID
+          {t("supplier.productId")}
         </label>
         <Input
           id="externalProductId"
           value={externalProductId}
           onChange={(event) => setExternalProductId(event.target.value)}
-          placeholder="The identifier shown on the storefront"
+          placeholder={t("supplier.externalId")}
           className="mt-1.5"
         />
       </div>
@@ -120,13 +125,13 @@ export function SnapshotForm({ supplierId }: { supplierId: string }) {
           htmlFor="productName"
           className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
         >
-          Product name
+          {t("supplier.productName")}
         </label>
         <Input
           id="productName"
           value={productName}
           onChange={(event) => setProductName(event.target.value)}
-          placeholder="The name shown on the storefront"
+          placeholder={t("supplier.externalName")}
           className="mt-1.5"
         />
       </div>
@@ -137,7 +142,7 @@ export function SnapshotForm({ supplierId }: { supplierId: string }) {
             htmlFor="price"
             className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
           >
-            Price
+            {t("supplier.price")}
           </label>
           <Input
             id="price"
@@ -155,7 +160,7 @@ export function SnapshotForm({ supplierId }: { supplierId: string }) {
             htmlFor="currency"
             className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
           >
-            Currency
+            {t("supplier.currency")}
           </label>
           <Input
             id="currency"
@@ -171,13 +176,13 @@ export function SnapshotForm({ supplierId }: { supplierId: string }) {
           htmlFor="stockStatus"
           className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
         >
-          Stock status
+          {t("supplier.stockStatus")}
         </label>
         <Select
           id="stockStatus"
           value={stockStatus}
           onChange={(event) => setStockStatus(event.target.value)}
-          options={STOCK_OPTIONS}
+          options={STOCK_OPTIONS.map((option) => ({ value: option.value, label: t(option.label) }))}
           className="mt-1.5"
         />
       </div>
@@ -188,7 +193,7 @@ export function SnapshotForm({ supplierId }: { supplierId: string }) {
             htmlFor="minQuantity"
             className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
           >
-            Min quantity
+            {t("supplier.minQuantity")}
           </label>
           <Input
             id="minQuantity"
@@ -205,7 +210,7 @@ export function SnapshotForm({ supplierId }: { supplierId: string }) {
             htmlFor="maxQuantity"
             className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
           >
-            Max quantity
+            {t("supplier.maxQuantity")}
           </label>
           <Input
             id="maxQuantity"
@@ -224,19 +229,19 @@ export function SnapshotForm({ supplierId }: { supplierId: string }) {
           htmlFor="sourceUrl"
           className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
         >
-          Source URL
+          {t("supplier.sourceUrl")}
         </label>
         <Input
           id="sourceUrl"
           value={sourceUrl}
           onChange={(event) => setSourceUrl(event.target.value)}
-          placeholder="The page you looked at"
+          placeholder={t("supplier.sourcePage")}
           className="mt-1.5"
         />
       </div>
 
       <Button type="submit" variant="primary" loading={submitting} className="w-full">
-        Record observation
+        {t("supplier.recordObservation")}
       </Button>
     </form>
   );

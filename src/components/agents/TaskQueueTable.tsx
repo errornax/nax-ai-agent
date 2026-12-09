@@ -1,4 +1,7 @@
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { formatDateTime } from "@/lib/i18n/format";
+import { getCopy } from "@/lib/i18n/copy";
+import { recordStatusLabel } from "@/lib/i18n/labels";
 import { EmptyState } from "@/components/ui/EmptyState";
 
 interface TaskRow {
@@ -23,13 +26,14 @@ function tone(status: string): "success" | "error" | "warning" | "neutral" | "ac
 /**
  * The task queue.
  */
-export function TaskQueueTable({ tasks }: { tasks: TaskRow[] }) {
+export async function TaskQueueTable({ tasks }: { tasks: TaskRow[] }) {
+  const { locale, t } = await getCopy();
   if (tasks.length === 0) {
     return (
       <section className="nx-panel">
         <EmptyState
-          title="The queue is empty"
-          description="Tasks appear here once work is assigned to an agent."
+          title={t("empty.queue.title")}
+          description={t("empty.queue.description")}
         />
       </section>
     );
@@ -38,18 +42,18 @@ export function TaskQueueTable({ tasks }: { tasks: TaskRow[] }) {
   return (
     <section className="nx-panel overflow-hidden">
       <div className="border-b border-[var(--nx-border)] px-4 py-3">
-        <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">Task queue</h2>
+        <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">{t("agents.queue")}</h2>
       </div>
 
       <div className="overflow-x-auto">
         <table className="w-full text-[0.8125rem]">
           <thead>
             <tr className="border-b border-[var(--nx-border)] text-xs text-[var(--nx-text-muted)]">
-              <th className="px-4 py-2.5 text-start font-medium">Task</th>
-              <th className="px-4 py-2.5 text-start font-medium">Agent</th>
-              <th className="px-4 py-2.5 text-start font-medium">Status</th>
-              <th className="px-4 py-2.5 text-start font-medium">Priority</th>
-              <th className="px-4 py-2.5 text-start font-medium">Created</th>
+              <th className="px-4 py-2.5 text-start font-medium">{t("common.task")}</th>
+              <th className="px-4 py-2.5 text-start font-medium">{t("common.agent")}</th>
+              <th className="px-4 py-2.5 text-start font-medium">{t("common.status")}</th>
+              <th className="px-4 py-2.5 text-start font-medium">{t("common.priority")}</th>
+              <th className="px-4 py-2.5 text-start font-medium">{t("common.created")}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[var(--nx-border-subtle)]">
@@ -68,12 +72,12 @@ export function TaskQueueTable({ tasks }: { tasks: TaskRow[] }) {
                 </td>
                 <td className="px-4 py-2.5">
                   <StatusBadge tone={tone(task.status)} dot>
-                    {task.status.replace(/_/g, " ")}
+                    {recordStatusLabel(locale, task.status)}
                   </StatusBadge>
                 </td>
                 <td className="px-4 py-2.5 text-[var(--nx-text-secondary)]">{task.priority}</td>
                 <td className="px-4 py-2.5 tabular-nums text-[var(--nx-text-subtle)]">
-                  {new Date(task.createdAt).toLocaleString()}
+                  {formatDateTime(locale, task.createdAt)}
                 </td>
               </tr>
             ))}

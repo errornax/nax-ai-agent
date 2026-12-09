@@ -24,7 +24,7 @@ const SECTIONS: NavSection[] = [
     titleKey: "nav.section.operations",
     items: [
       {
-        href: "/",
+        href: "/dashboard",
         labelKey: "nav.overview",
         icon: (
           <svg className={ICON_CLASS} viewBox="0 0 20 20" fill="none" aria-hidden>
@@ -36,7 +36,7 @@ const SECTIONS: NavSection[] = [
         ),
       },
       {
-        href: "/office",
+        href: "/admin/office",
         labelKey: "nav.office",
         icon: (
           <svg className={ICON_CLASS} viewBox="0 0 20 20" fill="none" aria-hidden>
@@ -171,7 +171,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const t = useTranslation();
 
   return (
-    <nav className="flex h-full flex-col" aria-label="Primary">
+    <nav className="flex h-full flex-col" aria-label={t("common.primaryNav")}>
       <div className="nx-scroll flex-1 overflow-y-auto px-3 py-4">
         {SECTIONS.map((section) => (
           <div key={section.titleKey} className="mb-5 last:mb-0">

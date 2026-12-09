@@ -12,6 +12,7 @@
  * that were sent.
  */
 
+import { employeeDisplayName } from "@/lib/employees/display-name";
 import { prisma } from "@/lib/prisma";
 import { writeAuditLog } from "@/lib/audit";
 
@@ -45,7 +46,7 @@ export async function sendMessage(input: SendMessageInput) {
 
   const sender = await prisma.employee.findUnique({
     where: { id: input.senderId },
-    select: { id: true, name: true },
+      select: { id: true, name: true, role: true },
   });
 
   if (!sender) {
@@ -91,7 +92,7 @@ export async function sendMessage(input: SendMessageInput) {
     action: "agent.message_sent",
     actorId: input.senderId,
     detail: {
-      sender: sender.name,
+      sender: employeeDisplayName(sender.role, "en", sender.name),
       recipientKind,
       kind: message.kind,
       length: message.body.length,

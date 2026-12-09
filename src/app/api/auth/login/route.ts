@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { cookies } from "next/headers";
 import { login } from "@/modules/auth/auth-service";
+import { createSessionToken } from "@/modules/auth/session";
 import {
   CSRF_COOKIE_NAME,
   SESSION_COOKIE_NAME,
@@ -132,7 +133,9 @@ export async function POST(request: Request) {
 
   const store = await cookies();
 
-  store.set(SESSION_COOKIE_NAME, result.token, sessionCookieOptions());
+  // Create session token with employeeId for audit attribution
+  const tokenWithEmployee = await createSessionToken(result.user, result.employeeId);
+  store.set(SESSION_COOKIE_NAME, tokenWithEmployee, sessionCookieOptions());
 
   // A fresh CSRF token accompanies a new session.
   const csrfToken = generateCsrfToken();

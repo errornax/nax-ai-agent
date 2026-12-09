@@ -18,10 +18,10 @@ describe("supplier price protection", () => {
 
     expect(result.changed).toBe(true);
     expect(result.requiresReview).toBe(true);
-    expect(result.previousMargin).toBe(200);
-    expect(result.currentMargin).toBe(100);
-    expect(result.marginDelta).toBe(-100);
-    expect(result.changePercent).toBeCloseTo(20);
+    expect(result.previousMargin).toBe("200.00");
+    expect(result.currentMargin).toBe("100.00");
+    expect(result.marginDelta).toBe("-100.00");
+    expect(result.changePercent).toBe("20.0000");
   });
 
   it("records a price decrease without requiring a review", () => {
@@ -29,7 +29,7 @@ describe("supplier price protection", () => {
 
     expect(result.changed).toBe(true);
     expect(result.requiresReview).toBe(false);
-    expect(result.currentMargin).toBe(300);
+    expect(result.currentMargin).toBe("300.00");
   });
 
   it("ignores a change below the threshold", () => {
@@ -48,9 +48,9 @@ describe("purchase costing", () => {
       currency: "SAR",
     });
 
-    expect(summary.totalCost).toBe(300);
-    expect(summary.expectedProfit).toBe(150);
-    expect(summary.marginPercent).toBeCloseTo(33.33);
+    expect(summary.totalCost).toBe("300.00");
+    expect(summary.expectedProfit).toBe("150.00");
+    expect(summary.marginPercent).toBe("33.3300");
   });
 
   it("reports a negative margin when the cost exceeds the revenue", () => {
@@ -61,8 +61,8 @@ describe("purchase costing", () => {
       currency: "SAR",
     });
 
-    expect(summary.expectedProfit).toBe(-100);
-    expect(summary.marginPercent).toBeCloseTo(-25);
+    expect(summary.expectedProfit).toBe("-100.00");
+    expect(summary.marginPercent).toBe("-25.0000");
   });
 });
 

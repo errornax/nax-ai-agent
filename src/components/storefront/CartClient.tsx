@@ -5,13 +5,15 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
+import { useFormat } from "@/components/providers/useFormat";
+import { useTranslation } from "@/components/providers/I18nProvider";
 import { useStorefrontFetch } from "./useStorefrontFetch";
 
 export interface CartLineView {
   id: string;
   quantity: number;
-  unitPrice: number;
-  lineTotal: number;
+  unitPrice: string;
+  lineTotal: string;
   currency: string;
   title: string;
   slug: string;
@@ -26,11 +28,13 @@ export function CartClient({
   currency,
 }: {
   lines: CartLineView[];
-  subtotal: number;
+  subtotal: string;
   currency: string;
 }) {
   const router = useRouter();
   const { push } = useToast();
+  const format = useFormat();
+  const t = useTranslation();
   const storefrontFetch = useStorefrontFetch();
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -47,8 +51,8 @@ export function CartClient({
         const payload = (await response.json()) as { error?: string };
         push({
           tone: "error",
-          title: "Could not update the cart",
-          description: payload.error ?? "Please try again.",
+          title: t("store.cart.updateFailed"),
+          description: format.apiError(payload.error) ?? t("toast.tryAgain"),
         });
         return;
       }
@@ -69,7 +73,7 @@ export function CartClient({
       );
 
       if (!response.ok) {
-        push({ tone: "error", title: "Could not remove the item" });
+        push({ tone: "error", title: t("toast.removed") });
         return;
       }
 
@@ -127,7 +131,7 @@ export function CartClient({
                     type="button"
                     onClick={() => setQuantity(line.id, line.quantity - 1)}
                     disabled={busyId === line.id}
-                    aria-label="Decrease quantity"
+                    aria-label={t("common.decrease")}
                     className="grid h-full w-8 place-items-center text-[var(--nx-text-muted)] transition hover:text-[var(--nx-text)] disabled:opacity-40"
                   >
                     −
@@ -139,7 +143,7 @@ export function CartClient({
                     type="button"
                     onClick={() => setQuantity(line.id, line.quantity + 1)}
                     disabled={busyId === line.id || line.quantity >= 20}
-                    aria-label="Increase quantity"
+                    aria-label={t("common.increase")}
                     className="grid h-full w-8 place-items-center text-[var(--nx-text-muted)] transition hover:text-[var(--nx-text)] disabled:opacity-40"
                   >
                     +
@@ -152,16 +156,13 @@ export function CartClient({
                   disabled={busyId === line.id}
                   className="text-xs text-[var(--nx-text-muted)] underline-offset-2 transition hover:text-[var(--nx-error)] hover:underline disabled:opacity-40"
                 >
-                  Remove
+                  {t("common.remove")}
                 </button>
               </div>
             </div>
 
             <p className="shrink-0 text-sm tabular-nums text-[var(--nx-text)]">
-              {line.lineTotal.toFixed(2)}
-              <span className="ms-1 text-[0.6875rem] text-[var(--nx-text-muted)]">
-                {line.currency}
-              </span>
+              {format.money(line.lineTotal, line.currency)}
             </p>
           </li>
         ))}
@@ -170,43 +171,42 @@ export function CartClient({
       {/* Summary */}
       <aside className="lg:sticky lg:top-24 lg:self-start">
         <div className="nx-panel p-5">
-          <p className="nx-eyebrow">Order summary</p>
+          <p className="nx-eyebrow">{t("store.cart.summary")}</p>
 
           <dl className="mt-4 space-y-2.5 text-sm">
             <div className="flex items-center justify-between">
-              <dt className="text-[var(--nx-text-muted)]">Subtotal</dt>
+              <dt className="text-[var(--nx-text-muted)]">{t("common.subtotal")}</dt>
               <dd className="tabular-nums text-[var(--nx-text)]">
-                {subtotal.toFixed(2)} {currency}
+                {format.money(subtotal, currency)}
               </dd>
             </div>
             <div className="flex items-center justify-between">
-              <dt className="text-[var(--nx-text-muted)]">Delivery</dt>
-              <dd className="text-[var(--nx-text-muted)]">Digital — no charge</dd>
+              <dt className="text-[var(--nx-text-muted)]">{t("common.delivery")}</dt>
+              <dd className="text-[var(--nx-text-muted)]">{t("common.digitalDelivery")}</dd>
             </div>
           </dl>
 
           <div className="mt-4 flex items-center justify-between border-t border-[var(--nx-border)] pt-4">
-            <span className="text-sm font-medium text-[var(--nx-text)]">Total</span>
+            <span className="text-sm font-medium text-[var(--nx-text)]">{t("common.total")}</span>
             <span className="text-lg font-semibold tabular-nums text-[var(--nx-text)]">
-              {subtotal.toFixed(2)} {currency}
+              {format.money(subtotal, currency)}
             </span>
           </div>
 
           {hasUnavailable ? (
             <p className="mt-4 rounded-[9px] border border-[var(--nx-error-border)] bg-[var(--nx-error-muted)] px-3 py-2 text-xs text-[var(--nx-error)]">
-              Remove the unavailable product(s) before continuing to checkout.
+              {t("store.cart.unavailable")}
             </p>
           ) : (
             <Link href="/storefront/checkout" className="mt-5 block">
               <Button variant="primary" size="lg" fullWidth>
-                Proceed to checkout
+                {t("store.cart.checkout")}
               </Button>
             </Link>
           )}
 
           <p className="mt-3 text-[0.6875rem] leading-relaxed text-[var(--nx-text-subtle)]">
-            Payment is by bank transfer. Your order is confirmed once the payment has been
-            received and verified.
+            {t("store.checkout.disclaimer")}
           </p>
         </div>
       </aside>

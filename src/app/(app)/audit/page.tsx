@@ -1,4 +1,7 @@
 import { prisma } from "@/lib/prisma";
+import { employeeDisplayName } from "@/lib/employees/display-name";
+import { formatDateTime } from "@/lib/i18n/format";
+import { getCopy } from "@/lib/i18n/copy";
 import { requireSession } from "@/modules/auth/guards";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -9,10 +12,11 @@ export const dynamic = "force-dynamic";
 export default async function AuditPage() {
   // Every page in this group requires a valid administrator session.
   await requireSession();
+  const { locale, t } = await getCopy();
 
   const entries = await prisma.auditLog.findMany({
     include: {
-      actor: { select: { name: true } },
+      actor: { select: { name: true, role: true } },
       order: { select: { reference: true } },
     },
     orderBy: { createdAt: "desc" },
@@ -22,9 +26,9 @@ export default async function AuditPage() {
   return (
     <div>
       <PageHeader
-        title="Audit Trail"
-        description="Append-only record of every business action."
-        breadcrumbs={[{ label: "Audit Trail" }]}
+        title={t("audit.title")}
+        description={t("audit.subtitle")}
+        breadcrumbs={[{ label: t("nav.audit") }]}
         actions={
           <span className="nexus-badge text-[var(--nx-text-muted)]">
             {entries.length} entries
@@ -35,19 +39,19 @@ export default async function AuditPage() {
       <section className="nx-panel overflow-hidden">
         {entries.length === 0 ? (
           <EmptyState
-            title="No audited activity yet"
-            description="Actions appear as soon as the workflow runs."
+            title={t("audit.empty.title")}
+            description={t("audit.empty.description")}
           />
         ) : (
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Action</TableHead>
-                <TableHead>Entity</TableHead>
-                <TableHead>Actor</TableHead>
-                <TableHead>Order</TableHead>
-                <TableHead>Detail</TableHead>
-                <TableHead align="end">When</TableHead>
+                <TableHead>{t("audit.action")}</TableHead>
+                <TableHead>{t("audit.entity")}</TableHead>
+                <TableHead>{t("audit.actor")}</TableHead>
+                <TableHead>{t("audit.order")}</TableHead>
+                <TableHead>{t("common.detail")}</TableHead>
+                <TableHead align="end">{t("audit.when")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -59,7 +63,11 @@ export default async function AuditPage() {
                     </span>
                   </TableCell>
                   <TableCell secondary={entry.entityId}>{entry.entityType}</TableCell>
-                  <TableCell>{entry.actor?.name ?? "System"}</TableCell>
+                  <TableCell>
+                    {entry.actor
+                      ? employeeDisplayName(entry.actor.role, locale, entry.actor.name)
+                      : "System"}
+                  </TableCell>
                   <TableCell>
                     <span className="font-mono text-xs text-[var(--nx-text-secondary)]">
                       {entry.order?.reference ?? "—"}
@@ -71,7 +79,7 @@ export default async function AuditPage() {
                     </code>
                   </TableCell>
                   <TableCell align="end" className="whitespace-nowrap text-[var(--nx-text-muted)]">
-                    {new Date(entry.createdAt).toLocaleString()}
+                    {formatDateTime(locale, entry.createdAt)}
                   </TableCell>
                 </TableRow>
               ))}

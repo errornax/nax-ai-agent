@@ -8,6 +8,10 @@
  */
 
 import { prisma } from "@/lib/prisma";
+import { formatDateTime, formatMoney } from "@/lib/i18n/format";
+import { translate } from "@/lib/i18n/locale";
+import { approvalStageLabel } from "@/lib/i18n/labels";
+import { getRequestLocale } from "@/lib/i18n/request-locale";
 import { logger } from "@/lib/logger";
 import { getSession } from "@/modules/auth/session";
 import type { NotificationItem } from "@/components/layout/NotificationCenter";
@@ -22,6 +26,7 @@ export interface ShellData {
 export async function getShellData(): Promise<ShellData> {
   try {
     const session = await getSession();
+    const locale = await getRequestLocale();
 
     const [orders, customers, products, approvals] = await Promise.all([
       prisma.order.findMany({
@@ -52,7 +57,7 @@ export async function getShellData(): Promise<ShellData> {
         id: order.id,
         type: "order" as const,
         title: order.reference,
-        subtitle: `${order.status} · ${order.totalAmount.toFixed(2)} ${order.currency}`,
+        subtitle: `${order.status} · ${formatMoney(locale, order.totalAmount, order.currency)}`,
         href: `/orders?ref=${order.reference}`,
       })),
       ...customers.map((customer) => ({
@@ -73,10 +78,14 @@ export async function getShellData(): Promise<ShellData> {
 
     const notifications: NotificationItem[] = approvals.map((approval) => ({
       id: approval.id,
-      title: `Approval pending — ${approval.stage}`,
-      body: approval.order ? `Order ${approval.order.reference}` : undefined,
+      title: translate(locale, "shell.approvalPending", {
+        stage: approvalStageLabel(locale, approval.stage),
+      }),
+      body: approval.order
+        ? translate(locale, "shell.approvalBody", { reference: approval.order.reference })
+        : undefined,
       tone: "warning" as const,
-      timestamp: new Date(approval.createdAt).toLocaleString(),
+      timestamp: formatDateTime(locale, approval.createdAt),
       read: false,
     }));
 

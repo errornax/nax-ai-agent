@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { requirePermission } from "@/modules/auth/guards";
+import { enforceApiPermission } from "@/modules/auth/guards";
 import { validateCsrfPair, readCsrfCookie } from "@/modules/auth/csrf";
 import { CSRF_HEADER_NAME } from "@/modules/auth/session";
 import { writeAiSettings, PROVIDERS } from "@/lib/services/ai-service";
@@ -34,7 +34,8 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid request token." }, { status: 403 });
   }
 
-  await requirePermission("ai_settings.change");
+  const auth = await enforceApiPermission("ai_settings.change");
+  if (auth instanceof Response) return auth;
 
   const body = await request.json().catch(() => null);
   const parsed = SettingsSchema.safeParse(body);

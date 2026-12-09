@@ -10,15 +10,17 @@
  *   - A decision is recorded with an actor, a timestamp and a reason.
  *   - No AI employee may approve its own action.
  *
- * The delivery gate in particular only unlocks when payment is approved, the
- * purchase is confirmed and quality control has passed.
+ * The delivery gate in particular is a named human decision. Payment
+ * approval, a confirmed purchase, a retrieved code and a passed inspection
+ * are all required as well, and none of them substitutes for that decision.
  */
 
-import { prisma } from "@/lib/prisma";import { writeAuditLog } from "@/lib/audit";
+import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 import {
   assertApprovalDecidable,
   decideApproval,
+  DELIVERY_RELEASE_STATUSES,
   hasApproval,
   targetStatusFor,
   type ApprovalStage,
@@ -27,8 +29,10 @@ import {
   assertPaymentTransition,
   type PaymentStatus,
 } from "@/lib/workflow/payment-verification";
+import { assertTransition, isOrderStatus, type OrderStatus } from "@/lib/workflow/order-state-machine";
+import { moneyString } from "@/lib/money";
+import { OrderLockError, withOrderWriteLock, type OrderTx } from "@/lib/services/order-write-lock";
 
-import { transitionOrder } from "./order-service";
 import { notifyAdministrator } from "./notification-service";
 
 export class ApprovalError extends Error {
@@ -78,70 +82,116 @@ export async function recordDecision(input: DecisionInput): Promise<DecisionResu
     throw new ApprovalError("A decision reason is required.");
   }
 
-  const order = await prisma.order.findUnique({
-    where: { id: input.orderId },
-    include: { approvals: true },
-  });
-
-  if (!order) {
-    throw new ApprovalError("That order does not exist.");
-  }
-
-  // The gate may only be decided once. A second decision would rewrite
-  // history rather than record it.
-  if (hasApproval(order.approvals, input.stage)) {
-    throw new ApprovalError(`The "${input.stage}" gate has already been approved for this order.`);
-  }
-
   // An AI employee may never approve an action. The approver must be a
   // human administrator, so an agent identity is refused outright.
   if (input.actorRole.toLowerCase().includes("agent") || input.actorRole.toUpperCase() === "AI") {
     throw new ApprovalError("An AI employee cannot approve an action.");
   }
 
-  const approvalStatus =
-    input.decision === "approve"
-      ? "approved"
-      : input.decision === "reject"
-        ? "rejected"
-        : "pending";
+  let committed: DecisionResult & { reference: string };
+  try {
+    committed = await withOrderWriteLock(input.orderId, async (tx) => {
+      const order = await tx.order.findUnique({
+        where: { id: input.orderId },
+        include: { approvals: true },
+      });
 
-  // A grant or a rejection is a final decision. A request for more evidence
-  // and a request for manual review are both recorded as still pending.
-  const decisionRecord =
-    approvalStatus === "pending"
-      ? {
-          stage: input.stage,
-          status: "pending" as const,
+      if (!order) {
+        throw new ApprovalError("That order does not exist.");
+      }
+
+      // Re-checked under the write lock, so two concurrent approvals cannot
+      // both pass this test.
+      if (hasApproval(order.approvals, input.stage)) {
+        throw new ApprovalError(`The "${input.stage}" gate has already been approved for this order.`);
+      }
+
+      const approvalStatus =
+        input.decision === "approve"
+          ? "approved"
+          : input.decision === "reject"
+            ? "rejected"
+            : "pending";
+
+      const decisionRecord =
+        approvalStatus === "pending"
+          ? {
+              stage: input.stage,
+              status: "pending" as const,
+              actorId: input.actorId,
+              note: input.reason.trim(),
+            }
+          : decideApproval(input.stage, approvalStatus, input.actorId, input.reason);
+
+      await tx.approval.create({
+        data: {
+          orderId: input.orderId,
+          stage: decisionRecord.stage,
+          status: decisionRecord.status,
+          actorId: decisionRecord.actorId,
+          decisionNote: decisionRecord.note,
+          decidedAt: new Date(),
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          entityType: "Approval",
+          entityId: `${input.orderId}:${input.stage}`,
+          orderId: input.orderId,
+          action: `approval.${input.decision}`,
           actorId: input.actorId,
-          note: input.reason.trim(),
+          detail: JSON.stringify({
+            stage: input.stage,
+            decision: input.decision,
+            reason: input.reason,
+            orderStatusBefore: order.status,
+          }),
+        },
+      });
+
+      if (input.decision === "approve" && input.stage === "purchase_approval") {
+        await tx.purchaseRequest.updateMany({
+          where: { orderId: input.orderId, status: { in: ["pending", "paused"] } },
+          data: { status: "approved", decidedById: input.actorId, decidedAt: new Date() },
+        });
+
+        await tx.purchase.updateMany({
+          where: { orderId: input.orderId, status: { in: ["prepared", "paused"] } },
+          data: { status: "approved", authorizedById: input.actorId, authorizedAt: new Date() },
+        });
+      }
+
+      let orderStatus = order.status;
+      if (input.decision === "approve") {
+        if (input.stage === "payment_approval") {
+          await approvePaymentForOrder(tx, {
+            orderId: input.orderId,
+            actorId: input.actorId,
+            reason: input.reason,
+          });
         }
-      : decideApproval(input.stage, approvalStatus, input.actorId, input.reason);
 
-  await prisma.approval.create({
-    data: {
-      orderId: input.orderId,
-      stage: decisionRecord.stage,
-      status: decisionRecord.status,
-      actorId: decisionRecord.actorId,
-      decisionNote: decisionRecord.note,
-      decidedAt: new Date(),
-    },
-  });
+        orderStatus = await moveOrder(tx, input.orderId, order.status, targetStatusFor(input.stage), {
+          actorId: input.actorId,
+          detail: { stage: input.stage, reason: input.reason },
+        });
+      }
 
-  await writeAuditLog({
-    entityType: "Approval",
-    entityId: `${input.orderId}:${input.stage}`,
-    orderId: input.orderId,
-    action: `approval.${input.decision}`,
-    actorId: input.actorId,
-    detail: {
-      stage: input.stage,
-      decision: input.decision,
-      reason: input.reason,
-      orderStatusBefore: order.status,
-    },
-  });
+      return {
+        orderId: input.orderId,
+        stage: input.stage,
+        decision: input.decision,
+        orderStatus,
+        reference: order.reference,
+      };
+    });
+  } catch (error) {
+    if (error instanceof OrderLockError) {
+      throw new ApprovalError("That order does not exist.");
+    }
+    throw error;
+  }
 
   logger.info("Approval decision recorded", {
     orderId: input.orderId,
@@ -150,59 +200,48 @@ export async function recordDecision(input: DecisionInput): Promise<DecisionResu
     actorId: input.actorId,
   });
 
-  // A purchase approval also approves the purchase request it refers to.
-  if (input.decision === "approve" && input.stage === "purchase_approval") {
-    await prisma.purchaseRequest.updateMany({
-      where: { orderId: input.orderId, status: { in: ["pending", "paused"] } },
-      data: { status: "approved", decidedById: input.actorId, decidedAt: new Date() },
-    });
-
-    await prisma.purchase.updateMany({
-      where: { orderId: input.orderId, status: { in: ["prepared", "paused"] } },
-      data: { status: "approved", authorizedById: input.actorId, authorizedAt: new Date() },
-    });
-  }
-
-  // Only an approval unlocks the next stage.
   if (input.decision === "approve") {
-    // A payment approval must also advance the *payment* record, not just
-    // the order. The finance reports count a payment as verified revenue
-    // only once it carries the administrator's approval, so leaving the
-    // payment behind would under-report every approved payment as zero.
-    //
-    // The order, the payment and the approval row are written in a single
-    // transaction: either the approval and the money movement are both
-    // recorded, or neither is.
-    if (input.stage === "payment_approval") {
-      await approvePaymentForOrder({
-        orderId: input.orderId,
-        actorId: input.actorId,
-        reason: input.reason,
-      });
-    }
-
-    await transitionOrder(input.orderId, targetStatusFor(input.stage), {
-      actorId: input.actorId,
-      detail: { stage: input.stage, reason: input.reason },
-    });
-
     await notifyAdministrator({
       event: "admin_approval_required",
       orderId: input.orderId,
       entityId: input.stage,
-      summary: `Order ${order.reference}: the ${input.stage.replace(/_/g, " ")} gate was approved.`,
+      summary: `Order ${committed.reference}: the ${input.stage.replace(/_/g, " ")} gate was approved.`,
       detail: { stage: input.stage, reason: input.reason },
     });
   }
 
-  const updated = await prisma.order.findUnique({ where: { id: input.orderId } });
-
   return {
-    orderId: input.orderId,
-    stage: input.stage,
-    decision: input.decision,
-    orderStatus: updated?.status ?? order.status,
+    orderId: committed.orderId,
+    stage: committed.stage,
+    decision: committed.decision,
+    orderStatus: committed.orderStatus,
   };
+}
+
+async function moveOrder(
+  tx: OrderTx,
+  orderId: string,
+  from: string,
+  to: OrderStatus,
+  options: { actorId: string; detail: Record<string, unknown> },
+): Promise<OrderStatus> {
+  if (!isOrderStatus(from)) {
+    throw new ApprovalError(`The order status "${from}" is not recognised.`);
+  }
+
+  const next = assertTransition(from, to);
+  await tx.order.update({ where: { id: orderId }, data: { status: next } });
+  await tx.auditLog.create({
+    data: {
+      entityType: "Order",
+      entityId: orderId,
+      orderId,
+      action: "order.status_changed",
+      actorId: options.actorId,
+      detail: JSON.stringify({ from, to: next, ...options.detail }),
+    },
+  });
+  return next;
 }
 
 /**
@@ -217,15 +256,18 @@ export async function recordDecision(input: DecisionInput): Promise<DecisionResu
  * refused. Nothing here creates a payment: if the order has no payment
  * record, the approval fails rather than inventing one.
  *
- * The write happens in a transaction, so a failure part-way through cannot
- * leave a half-approved payment behind.
+ * The caller holds the order write lock. A failure here rolls back the
+ * approval row and its audit record with the payment.
  */
-async function approvePaymentForOrder(input: {
-  orderId: string;
-  actorId: string;
-  reason: string;
-}): Promise<void> {
-  await prisma.$transaction(async (tx) => {
+async function approvePaymentForOrder(
+  tx: OrderTx,
+  input: {
+    orderId: string;
+    actorId: string;
+    reason: string;
+  },
+): Promise<void> {
+  {
     // The most recent payment for the order is the one being approved.
     const payment = await tx.payment.findFirst({
       where: { orderId: input.orderId },
@@ -278,7 +320,7 @@ async function approvePaymentForOrder(input: {
           detail: JSON.stringify({
             from: payment.status,
             to: interim,
-            amount: payment.amount,
+            amount: moneyString(payment.amount),
             currency: payment.currency,
           }),
         },
@@ -302,20 +344,23 @@ async function approvePaymentForOrder(input: {
         detail: JSON.stringify({
           from: payment.status,
           to: target,
-          amount: payment.amount,
+          amount: moneyString(payment.amount),
           currency: payment.currency,
           reason: input.reason,
         }),
       },
     });
-  });
+  }
 }
 
 /**
- * The conditions that must all hold before a delivery may be authorised.
+ * The conditions that must all hold before a delivery may be prepared or
+ * released.
  *
- * Returns the result of each condition so the UI can show exactly what is
- * still missing.
+ * `satisfied` is true only when every condition holds, including an
+ * attributed human delivery authorisation that is still valid for the
+ * order's current status. A missing authorisation can never report the
+ * delivery as ready.
  */
 export interface DeliveryConditions {
   paymentApproved: boolean;
@@ -351,6 +396,7 @@ export async function checkDeliveryConditions(orderId: string): Promise<Delivery
   const codeAvailable = order.codes.length > 0;
   const qualityPassed = order.inspections[0]?.status === "passed";
   const deliveryAuthorized = hasApproval(order.approvals, "delivery_authorization");
+  const releaseState = (DELIVERY_RELEASE_STATUSES as readonly string[]).includes(order.status);
 
   const missing: string[] = [];
   if (!paymentApproved) missing.push("The payment has not been approved.");
@@ -358,6 +404,9 @@ export async function checkDeliveryConditions(orderId: string): Promise<Delivery
   if (!codeAvailable) missing.push("No product code has been retrieved.");
   if (!qualityPassed) missing.push("Quality control has not passed.");
   if (!deliveryAuthorized) missing.push("Delivery has not been authorised.");
+  else if (!releaseState) {
+    missing.push("Delivery authorisation is no longer valid for this order.");
+  }
 
   return {
     paymentApproved,
@@ -366,7 +415,12 @@ export async function checkDeliveryConditions(orderId: string): Promise<Delivery
     qualityPassed,
     deliveryAuthorized,
     satisfied:
-      paymentApproved && purchaseConfirmed && codeAvailable && qualityPassed,
+      paymentApproved &&
+      purchaseConfirmed &&
+      codeAvailable &&
+      qualityPassed &&
+      deliveryAuthorized &&
+      releaseState,
     missing,
   };
 }
@@ -403,13 +457,27 @@ export async function listPendingApprovals() {
       );
 
       return {
-        order,
+        order: {
+          ...order,
+          totalAmount: moneyString(order.totalAmount),
+          expectedAmount: order.expectedAmount == null ? null : moneyString(order.expectedAmount),
+          items: order.items.map((item) => ({ ...item, unitPrice: moneyString(item.unitPrice) })),
+          payments: order.payments.map((payment) => ({ ...payment, amount: moneyString(payment.amount) })),
+          purchase: order.purchase
+            ? {
+                ...order.purchase,
+                amount: moneyString(order.purchase.amount),
+                unitPrice: order.purchase.unitPrice == null ? null : moneyString(order.purchase.unitPrice),
+                unitCost: order.purchase.unitCost == null ? null : moneyString(order.purchase.unitCost),
+                expectedProfit:
+                  order.purchase.expectedProfit == null ? null : moneyString(order.purchase.expectedProfit),
+              }
+            : null,
+        },
         stage: stage ?? null,
       };
     })
-    .filter((entry): entry is { order: (typeof orders)[number]; stage: ApprovalStage } =>
-      entry.stage !== null,
-    );
+    .filter((entry): entry is typeof entry & { stage: ApprovalStage } => entry.stage !== null);
 
   return pending;
 }

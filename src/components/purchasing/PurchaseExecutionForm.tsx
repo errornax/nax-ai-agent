@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/Toast";
 import { useAdminFetch } from "@/components/providers/useAdminFetch";
+import { useFormat } from "@/components/providers/useFormat";
+import { useTranslation } from "@/components/providers/I18nProvider";
 
 /**
  * Records the supplier's order reference after a purchase.
@@ -18,7 +20,9 @@ import { useAdminFetch } from "@/components/providers/useAdminFetch";
 export function PurchaseExecutionForm({ purchaseRequestId }: { purchaseRequestId: string }) {
   const router = useRouter();
   const { push } = useToast();
+  const format = useFormat();
   const adminFetch = useAdminFetch();
+  const t = useTranslation();
 
   const [open, setOpen] = useState(false);
   const [reference, setReference] = useState("");
@@ -28,7 +32,7 @@ export function PurchaseExecutionForm({ purchaseRequestId }: { purchaseRequestId
     event.preventDefault();
 
     if (!reference.trim()) {
-      push({ tone: "error", title: "The supplier's reference is required" });
+      push({ tone: "error", title: t("purchase.referenceRequired") });
       return;
     }
 
@@ -45,19 +49,19 @@ export function PurchaseExecutionForm({ purchaseRequestId }: { purchaseRequestId
       if (!response.ok) {
         push({
           tone: "error",
-          title: "The purchase could not be recorded",
-          description: payload.error ?? "Please try again.",
+          title: t("purchase.recordFailed"),
+          description: format.apiError(payload.error) ?? t("toast.tryAgain"),
         });
         setSubmitting(false);
         return;
       }
 
-      push({ tone: "success", title: "Purchase recorded" });
+      push({ tone: "success", title: t("purchase.recorded") });
       setOpen(false);
       setReference("");
       router.refresh();
     } catch {
-      push({ tone: "error", title: "Could not reach the server" });
+      push({ tone: "error", title: t("approval.offline") });
     } finally {
       setSubmitting(false);
     }
@@ -66,7 +70,7 @@ export function PurchaseExecutionForm({ purchaseRequestId }: { purchaseRequestId
   if (!open) {
     return (
       <Button type="button" variant="secondary" size="sm" onClick={() => setOpen(true)}>
-        Record reference
+        {t("purchase.recordReference")}
       </Button>
     );
   }
@@ -76,16 +80,16 @@ export function PurchaseExecutionForm({ purchaseRequestId }: { purchaseRequestId
       <Input
         value={reference}
         onChange={(event) => setReference(event.target.value)}
-        placeholder="Supplier order reference"
-        aria-label="Supplier order reference"
+        placeholder={t("purchase.reference")}
+        aria-label={t("purchase.reference")}
         className="min-w-48"
       />
       <div className="flex gap-1.5">
         <Button type="submit" variant="primary" size="sm" loading={submitting}>
-          Save
+          {t("action.save")}
         </Button>
         <Button type="button" variant="ghost" size="sm" onClick={() => setOpen(false)}>
-          Cancel
+          {t("action.cancel")}
         </Button>
       </div>
     </form>

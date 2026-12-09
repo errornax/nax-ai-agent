@@ -1,4 +1,4 @@
-import { requirePermission } from "@/modules/auth/guards";
+import { enforceApiPermission } from "@/modules/auth/guards";
 import { validateCsrfPair, readCsrfCookie } from "@/modules/auth/csrf";
 import { CSRF_HEADER_NAME } from "@/modules/auth/session";
 import { runOrchestrator } from "@/lib/services/orchestrator";
@@ -22,7 +22,8 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid request token." }, { status: 403 });
   }
 
-  await requirePermission("agents.manage");
+  const auth = await enforceApiPermission("agents.manage");
+  if (auth instanceof Response) return auth;
 
   const result = await runOrchestrator();
 

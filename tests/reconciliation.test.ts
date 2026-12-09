@@ -147,8 +147,8 @@ describe("bank reconciliation", () => {
     const result = detectMismatch(400, 500);
 
     expect(result.mismatch).toBe(true);
-    expect(result.delta).toBe(-100);
-    expect(result.percent).toBeCloseTo(-20);
+    expect(result.delta).toBe("-100.00");
+    expect(result.percent).toBe("-20.0000");
   });
 
   it("treats a matching amount as no mismatch", () => {

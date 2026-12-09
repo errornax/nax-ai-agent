@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/Button";
 import { logger } from "@/lib/logger";
+import { useTranslation } from "@/components/providers/I18nProvider";
 
 /**
  * Root error boundary.
@@ -18,6 +19,8 @@ export default function GlobalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const t = useTranslation();
+
   useEffect(() => {
     logger.error("Unhandled application error", {
       message: error.message,
@@ -42,11 +45,10 @@ export default function GlobalError({
         </span>
 
         <h1 className="mt-5 text-lg font-semibold text-[var(--nx-text)]">
-          Something went wrong
+          {t("error.boundary.title")}
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-[var(--nx-text-muted)]">
-          The page could not be loaded. The error has been logged. You can retry, or return to
-          the overview.
+          {t("error.boundary.description")}
         </p>
 
         {process.env.NODE_ENV === "development" && (
@@ -57,10 +59,10 @@ export default function GlobalError({
 
         <div className="mt-6 flex items-center justify-center gap-2">
           <Button variant="primary" onClick={reset}>
-            Try again
+            {t("action.retry")}
           </Button>
           <Link href="/">
-            <Button variant="ghost">Back to overview</Button>
+            <Button variant="ghost">{t("error.notFound.action")}</Button>
           </Link>
         </div>
       </div>

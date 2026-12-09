@@ -46,6 +46,8 @@ export interface SessionPayload extends JWTPayload {
   sid: string;
   /** Timestamp of the last activity, used for idle expiry. */
   lastSeen: number;
+  /** Employee ID linked to this session, for audit attribution. */
+  employeeId?: string | null;
 }
 
 /**
@@ -74,7 +76,7 @@ function getSecret(): Uint8Array {
   return new TextEncoder().encode(secret);
 }
 
-export async function createSessionToken(user: SessionUser): Promise<string> {
+export async function createSessionToken(user: SessionUser, employeeId?: string | null): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
 
   return new SignJWT({
@@ -83,6 +85,7 @@ export async function createSessionToken(user: SessionUser): Promise<string> {
     role: user.role,
     sid: user.sessionId,
     lastSeen: now,
+    employeeId: employeeId ?? null,
   } satisfies Omit<SessionPayload, "sub" | "iat" | "exp">)
     .setProtectedHeader({ alg: "HS256", typ: "JWT" })
     .setSubject(user.userId)

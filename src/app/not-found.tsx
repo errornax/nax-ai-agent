@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { Button } from "@/components/ui/Button";
+import { getCopy } from "@/lib/i18n/copy";
 
-export default function NotFound() {
+export default async function NotFound() {
+  const { t } = await getCopy();
   return (
     <div className="grid min-h-[70vh] place-items-center px-4">
       <div className="w-full max-w-md text-center">
@@ -9,14 +11,14 @@ export default function NotFound() {
           404
         </p>
 
-        <h1 className="mt-4 text-lg font-semibold text-[var(--nx-text)]">Page not found</h1>
+        <h1 className="mt-4 text-lg font-semibold text-[var(--nx-text)]">{t("error.notFound.title")}</h1>
         <p className="mt-2 text-sm leading-relaxed text-[var(--nx-text-muted)]">
-          The page you are looking for does not exist or has been moved.
+          {t("error.notFound.description")}
         </p>
 
         <div className="mt-6 flex items-center justify-center">
           <Link href="/">
-            <Button variant="primary">Back to overview</Button>
+            <Button variant="primary">{t("error.notFound.action")}</Button>
           </Link>
         </div>
       </div>

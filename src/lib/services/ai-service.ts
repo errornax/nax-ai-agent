@@ -22,6 +22,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
+import { isProduction, shouldUseLiveAIModel } from "@/lib/environment";
 
 export const PROVIDERS = ["anthropic", "openai_compatible"] as const;
 export type Provider = (typeof PROVIDERS)[number];
@@ -120,10 +121,16 @@ export async function readAiSettings(): Promise<AiSettings> {
       ? { baseUrl: "https://api.anthropic.com", model: "claude-sonnet-5-5" }
       : { baseUrl: "https://api.openai.com", model: "gpt-4o-mini" };
 
-  const isDemo =
+  const configuredDemoMode =
     demoMode === null
       ? effectiveKey.length === 0
       : demoMode === "true" || demoMode === "1";
+
+  // Hard guard: Force demo mode outside Production environment
+  // Even if demoMode is configured as false and API key exists,
+  // we never use live models outside Production
+  const forceDemoMode = !shouldUseLiveAIModel();
+  const effectiveDemoMode = forceDemoMode || configuredDemoMode || effectiveKey.length === 0;
 
   return {
     provider: resolvedProvider,
@@ -133,7 +140,7 @@ export async function readAiSettings(): Promise<AiSettings> {
     baseUrl: baseUrl ?? providerDefaults.baseUrl,
     temperature: temperature !== null ? Number(temperature) : DEFAULT_AI_SETTINGS.temperature,
     maxTokens: maxTokens !== null ? Number(maxTokens) : DEFAULT_AI_SETTINGS.maxTokens,
-    demoMode: isDemo || effectiveKey.length === 0,
+    demoMode: effectiveDemoMode,
     orchestratorEnabled: enabled === "true" || enabled === "1",
     orchestratorIntervalSeconds:
       interval !== null ? Number(interval) : DEFAULT_AI_SETTINGS.orchestratorIntervalSeconds,
@@ -205,15 +212,42 @@ export async function writeAiSettings(input: {
   logger.info("AI settings updated", { keys: writes.map(([key]) => key) });
 }
 
+/** How long one provider HTTP call may run before it is aborted. */
+export const DEFAULT_PROVIDER_TIMEOUT_MS = 20_000;
+
+/**
+ * How many additional attempts follow the first provider call.
+ *
+ * A budget of 2 means three attempts in total. Authentication and
+ * invalid-request errors are not retried, so they stop after one attempt.
+ */
+export const DEFAULT_PROVIDER_RETRY_BUDGET = 2;
+
+export type ExecutionMode = "demo" | "live";
+
+export type ModelExecutionStatus = "succeeded" | "failed" | "timed_out";
+
 /**
  * The result of a model call.
+ *
+ * `executionMode` says whether a live provider or the local reasoner
+ * produced the text. A failed live call stays `live` and `failed`. It is
+ * never rewritten as a successful demo result.
  */
 export interface ModelResponse {
   text: string;
   /** Whether the deterministic local reasoner produced this. */
   demoMode: boolean;
-  /** The model that produced it. */
+  executionMode: ExecutionMode;
+  /** The configured provider, or `local` for the demo reasoner. */
+  provider: string;
+  /** The model that produced it, when one is known. */
   model: string;
+  /** Whether an HTTP request was sent to an external provider. */
+  providerContacted: boolean;
+  executionStatus: ModelExecutionStatus;
+  /** How many provider attempts were made. Demo calls use 0. */
+  attempts: number;
   /** Set when the call failed. The caller must treat this as unknown. */
   error?: string;
 }
@@ -228,43 +262,178 @@ export interface ModelRequest {
   agentName?: string;
 }
 
+export interface ModelCallOptions {
+  settings: AiSettings;
+  /** The server-side credential. An empty string means none is configured. */
+  apiKey: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  retryBudget?: number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
 /**
  * Call the configured model.
  *
- * When the application is in DEMO MODE, or when the call fails, the result
- * carries an explicit `demoMode` flag or an `error` respectively. The caller
- * never receives a fabricated answer dressed up as a model response.
+ * Settings and the key are read on the server. The returned object never
+ * contains the key.
  */
 export async function callModel(request: ModelRequest): Promise<ModelResponse> {
   const settings = await readAiSettings();
+  const apiKey = await readApiKey();
+  return callConfiguredModel(request, { settings, apiKey });
+}
 
-  if (settings.demoMode) {
+/**
+ * Run one model call against an already loaded configuration.
+ *
+ * Tests pass a mock `fetch` here so a live provider is never contacted.
+ */
+export async function callConfiguredModel(
+  request: ModelRequest,
+  options: ModelCallOptions,
+): Promise<ModelResponse> {
+  const { settings } = options;
+
+  // Hard guard: Never use live models outside Production
+  const forceDemoMode = !shouldUseLiveAIModel();
+  const effectiveDemoMode = forceDemoMode || settings.demoMode;
+
+  if (effectiveDemoMode) {
     return {
       text: await runLocalReasoner(request),
       demoMode: true,
+      executionMode: "demo",
+      provider: "local",
       model: "local-deterministic-reasoner",
+      providerContacted: false,
+      executionStatus: "succeeded",
+      attempts: 0,
     };
   }
 
-  try {
-    const text =
-      settings.provider === "anthropic"
-        ? await callAnthropic(settings, request)
-        : await callOpenAiCompatible(settings, request);
-
-    return { text, demoMode: false, model: settings.model };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "The model call failed.";
-
-    logger.warn("Model call failed", { error: message, model: settings.model });
-
-    return {
-      text: "",
-      demoMode: false,
-      model: settings.model,
-      error: message,
-    };
+  if (options.apiKey.trim().length === 0) {
+    return liveFailure({
+      settings,
+      message: "Provider credentials are not configured.",
+      status: "failed",
+      attempts: 0,
+      providerContacted: false,
+    });
   }
+
+  const timeoutMs = options.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS;
+  const retryBudget = options.retryBudget ?? DEFAULT_PROVIDER_RETRY_BUDGET;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const sleep = options.sleep ?? defaultSleep;
+  let attempts = 0;
+  let last: ProviderRequestError | null = null;
+
+  while (attempts <= retryBudget) {
+    attempts += 1;
+    try {
+      const text = await dispatchProvider(settings, request, options.apiKey, timeoutMs, fetchImpl);
+      return {
+        text,
+        demoMode: false,
+        executionMode: "live",
+        provider: settings.provider,
+        model: settings.model,
+        providerContacted: true,
+        executionStatus: "succeeded",
+        attempts,
+      };
+    } catch (error) {
+      last = asProviderError(error);
+      logger.warn("Model call failed", {
+        provider: settings.provider,
+        model: settings.model,
+        status: last.status,
+        timedOut: last.timedOut,
+        attempt: attempts,
+        error: last.message,
+      });
+      if (last.permanent || attempts > retryBudget) break;
+      await sleep(50 * attempts);
+    }
+  }
+
+  const failure = last ?? new ProviderRequestError("The model call failed.", null, true, false);
+  return liveFailure({
+    settings,
+    message: failure.message,
+    status: failure.timedOut ? "timed_out" : "failed",
+    attempts,
+    providerContacted: true,
+  });
+}
+
+function liveFailure(input: {
+  settings: AiSettings;
+  message: string;
+  status: ModelExecutionStatus;
+  attempts: number;
+  providerContacted: boolean;
+}): ModelResponse {
+  return {
+    text: "",
+    demoMode: false,
+    executionMode: "live",
+    provider: input.settings.provider,
+    model: input.settings.model,
+    providerContacted: input.providerContacted,
+    executionStatus: input.status,
+    attempts: input.attempts,
+    error: input.message,
+  };
+}
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+class ProviderRequestError extends Error {
+  readonly status: number | null;
+  readonly permanent: boolean;
+  readonly timedOut: boolean;
+
+  constructor(message: string, status: number | null, permanent: boolean, timedOut: boolean) {
+    super(message);
+    this.name = "ProviderRequestError";
+    this.status = status;
+    this.permanent = permanent;
+    this.timedOut = timedOut;
+  }
+}
+
+function asProviderError(error: unknown): ProviderRequestError {
+  if (error instanceof ProviderRequestError) return error;
+  if (isTimeoutError(error)) {
+    return new ProviderRequestError("The provider request timed out.", null, false, true);
+  }
+  const message = error instanceof Error ? error.message : "The model call failed.";
+  return new ProviderRequestError(message, null, false, false);
+}
+
+function isTimeoutError(error: unknown): boolean {
+  return error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+}
+
+const PERMANENT_HTTP_STATUSES = new Set([400, 401, 403, 404, 409, 422]);
+
+function dispatchProvider(
+  settings: AiSettings,
+  request: ModelRequest,
+  apiKey: string,
+  timeoutMs: number,
+  fetchImpl: typeof fetch,
+): Promise<string> {
+  if (settings.provider === "anthropic") {
+    return callAnthropic(settings, request, apiKey, timeoutMs, fetchImpl);
+  }
+  return callOpenAiCompatible(settings, request, apiKey, timeoutMs, fetchImpl);
 }
 
 /**
@@ -281,39 +450,43 @@ async function readApiKey(): Promise<string> {
 /**
  * Call the Anthropic Messages API.
  */
-async function callAnthropic(settings: AiSettings, request: ModelRequest): Promise<string> {
-  const apiKey = await readApiKey();
-
-  const response = await fetch(`${settings.baseUrl ?? "https://api.anthropic.com"}/v1/messages`, {
-    method: "POST",
-    headers: {
+async function callAnthropic(
+  settings: AiSettings,
+  request: ModelRequest,
+  apiKey: string,
+  timeoutMs: number,
+  fetchImpl: typeof fetch,
+): Promise<string> {
+  const payload = await postJson(
+    `${settings.baseUrl ?? "https://api.anthropic.com"}/v1/messages`,
+    {
       "content-type": "application/json",
       "x-api-key": apiKey,
       "anthropic-version": "2023-06-01",
     },
-    body: JSON.stringify({
+    {
       model: settings.model,
       max_tokens: settings.maxTokens,
       temperature: settings.temperature,
       system: request.system,
       messages: [{ role: "user", content: request.prompt }],
-    }),
-  });
+    },
+    timeoutMs,
+    fetchImpl,
+  );
 
-  if (!response.ok) {
-    throw new Error(`Anthropic returned ${response.status}.`);
+  const content = (payload as { content?: Array<{ type?: string; text?: string }> }).content;
+  if (!Array.isArray(content)) {
+    throw new ProviderRequestError("The provider response was malformed.", null, true, false);
   }
-
-  const payload = (await response.json()) as {
-    content?: Array<{ type: string; text?: string }>;
-  };
-
-  const text = (payload.content ?? [])
+  const text = content
     .filter((block) => block.type === "text")
     .map((block) => block.text ?? "")
     .join("")
     .trim();
-
+  if (text.length === 0) {
+    throw new ProviderRequestError("The provider returned an empty response.", null, true, false);
+  }
   return text;
 }
 
@@ -323,38 +496,77 @@ async function callAnthropic(settings: AiSettings, request: ModelRequest): Promi
 async function callOpenAiCompatible(
   settings: AiSettings,
   request: ModelRequest,
+  apiKey: string,
+  timeoutMs: number,
+  fetchImpl: typeof fetch,
 ): Promise<string> {
-  const apiKey = await readApiKey();
-
-  const response = await fetch(
+  const payload = await postJson(
     `${settings.baseUrl ?? "https://api.openai.com"}/v1/chat/completions`,
     {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: settings.model,
-        max_tokens: settings.maxTokens,
-        temperature: settings.temperature,
-        messages: [
-          { role: "system", content: request.system },
-          { role: "user", content: request.prompt },
-        ],
-      }),
+      "content-type": "application/json",
+      authorization: `Bearer ${apiKey}`,
     },
+    {
+      model: settings.model,
+      max_tokens: settings.maxTokens,
+      temperature: settings.temperature,
+      messages: [
+        { role: "system", content: request.system },
+        { role: "user", content: request.prompt },
+      ],
+    },
+    timeoutMs,
+    fetchImpl,
   );
 
-  if (!response.ok) {
-    throw new Error(`The model provider returned ${response.status}.`);
+  const choices = (payload as { choices?: Array<{ message?: { content?: string } }> }).choices;
+  if (!Array.isArray(choices)) {
+    throw new ProviderRequestError("The provider response was malformed.", null, true, false);
+  }
+  const text = (choices[0]?.message?.content ?? "").trim();
+  if (text.length === 0) {
+    throw new ProviderRequestError("The provider returned an empty response.", null, true, false);
+  }
+  return text;
+}
+
+async function postJson(
+  url: string,
+  headers: Record<string, string>,
+  body: unknown,
+  timeoutMs: number,
+  fetchImpl: typeof fetch,
+): Promise<unknown> {
+  let response: Response;
+  try {
+    response = await fetchImpl(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (error) {
+    if (isTimeoutError(error)) {
+      throw new ProviderRequestError("The provider request timed out.", null, false, true);
+    }
+    throw new ProviderRequestError("The provider request failed.", null, false, false);
   }
 
-  const payload = (await response.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
+  if (!response.ok) {
+    const permanent = PERMANENT_HTTP_STATUSES.has(response.status);
+    throw new ProviderRequestError(
+      `The provider returned ${response.status}.`,
+      response.status,
+      permanent,
+      false,
+    );
+  }
 
-  return (payload.choices?.[0]?.message?.content ?? "").trim();
+  try {
+    return await response.json();
+  } catch {
+    throw new ProviderRequestError("The provider response was malformed.", null, true, false);
+  }
 }
 
 /**

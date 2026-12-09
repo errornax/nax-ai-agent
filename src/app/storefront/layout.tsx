@@ -1,15 +1,18 @@
 import type { Metadata } from "next";
 import { StorefrontShell } from "@/components/storefront/StorefrontShell";
+import { getCopy } from "@/lib/i18n/copy";
 import { getCartItemCount } from "@/modules/storefront/session";
 
-export const metadata: Metadata = {
-  title: {
-    default: "NEXUS AI — Digital Products",
-    template: "%s · NEXUS AI",
-  },
-  description:
-    "Digital products from NEXUS AI Corporation. Instant delivery, secure bank transfer checkout.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getCopy();
+  return {
+    title: {
+      absolute: t("meta.storeTitle"),
+      template: `%s · ${t("store.brand")}`,
+    },
+    description: t("meta.storeDescription"),
+  };
+}
 
 export const dynamic = "force-dynamic";
 

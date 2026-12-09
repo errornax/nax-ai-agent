@@ -16,10 +16,10 @@ export function Breadcrumbs({ items }: { items: BreadcrumbItem[] }) {
   const t = useTranslation();
 
   return (
-    <nav aria-label="Breadcrumb" className="min-w-0">
+    <nav aria-label={t("common.breadcrumb")} className="min-w-0">
       <ol className="flex flex-wrap items-center gap-1 text-[0.75rem] text-[var(--nx-text-muted)]">
         <li className="flex items-center gap-1">
-          <Link href="/" className="transition hover:text-[var(--nx-text)]">
+          <Link href="/dashboard" className="transition hover:text-[var(--nx-text)]">
             {t("breadcrumb.home")}
           </Link>
         </li>

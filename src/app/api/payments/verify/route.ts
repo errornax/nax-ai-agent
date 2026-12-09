@@ -1,10 +1,9 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requirePermission } from "@/modules/auth/guards";
+import { enforceApiPermission } from "@/modules/auth/guards";
 import { validateCsrfPair, readCsrfCookie } from "@/modules/auth/csrf";
 import { CSRF_HEADER_NAME } from "@/modules/auth/session";
 import { verifyPayment } from "@/lib/services/payment-service";
-import { writeAuditLog } from "@/lib/audit";
 
 export const dynamic = "force-dynamic";
 
@@ -37,7 +36,9 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid request token." }, { status: 403 });
   }
 
-  const session = await requirePermission("payments.approve");
+  const auth = await enforceApiPermission("payments.approve");
+  if (auth instanceof Response) return auth;
+  const session = auth;
 
   const body = await request.json().catch(() => null);
   const parsed = VerifySchema.safeParse(body);
@@ -59,18 +60,7 @@ export async function POST(request: Request) {
       gatewayReference: parsed.data.gatewayReference,
       verificationMethod: parsed.data.verificationMethod,
       actorId: session.userId,
-    });
-
-    await writeAuditLog({
-      entityType: "Payment",
-      entityId: parsed.data.paymentId,
-      orderId: payment.orderId,
-      action: "payment.verified_by_staff",
-      actorId: session.userId,
-      detail: {
-        gatewayReference: parsed.data.gatewayReference,
-        verificationMethod: parsed.data.verificationMethod,
-      },
+      staffConfirmation: true,
     });
 
     return Response.json({ ok: true });

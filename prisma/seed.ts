@@ -25,7 +25,7 @@ interface EmployeeSeed {
 
 const EMPLOYEES: EmployeeSeed[] = [
   {
-    name: "Alexander Morgan",
+    name: "Naif",
     role: "ceo",
     title: "Chief Executive Officer",
     avatar: {
@@ -45,7 +45,7 @@ const EMPLOYEES: EmployeeSeed[] = [
     workstation: { label: "CEO Desk", x: -13, z: -10.6, rotationY: 0 },
   },
   {
-    name: "Sarah Mitchell",
+    name: "Afnan",
     role: "customer_operations",
     title: "Customer Operations Manager",
     avatar: {
@@ -65,7 +65,7 @@ const EMPLOYEES: EmployeeSeed[] = [
     workstation: { label: "Customer Ops", x: -2.6, z: -10.6, rotationY: 0 },
   },
   {
-    name: "Daniel Chen",
+    name: "Yasser",
     role: "supplier_research",
     title: "Supplier Research Specialist",
     avatar: {
@@ -85,7 +85,7 @@ const EMPLOYEES: EmployeeSeed[] = [
     workstation: { label: "Supplier Desk", x: 7.4, z: -10.6, rotationY: 0 },
   },
   {
-    name: "Michael Carter",
+    name: "Salem",
     role: "purchasing",
     title: "Purchasing and Payment Specialist",
     avatar: {
@@ -105,7 +105,7 @@ const EMPLOYEES: EmployeeSeed[] = [
     workstation: { label: "Purchasing Desk", x: -14.6, z: 8.4, rotationY: Math.PI },
   },
   {
-    name: "Emma Williams",
+    name: "Mohammed",
     role: "digital_delivery",
     title: "Digital Delivery Specialist",
     avatar: {
@@ -125,7 +125,7 @@ const EMPLOYEES: EmployeeSeed[] = [
     workstation: { label: "Delivery Desk", x: 7.4, z: 10.6, rotationY: Math.PI },
   },
   {
-    name: "Sophia Anderson",
+    name: "Azzouz",
     role: "quality_assurance",
     title: "Quality Assurance and Risk Officer",
     avatar: {
@@ -145,7 +145,7 @@ const EMPLOYEES: EmployeeSeed[] = [
     workstation: { label: "QA Desk", x: -2.6, z: 10.6, rotationY: Math.PI },
   },
   {
-    name: "James Wilson",
+    name: "Khaled",
     role: "finance",
     title: "Finance and Accounting Officer",
     avatar: {

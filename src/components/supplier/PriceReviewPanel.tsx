@@ -6,13 +6,15 @@ import { Button } from "@/components/ui/Button";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useToast } from "@/components/ui/Toast";
 import { useAdminFetch } from "@/components/providers/useAdminFetch";
+import { useFormat } from "@/components/providers/useFormat";
+import { useTranslation } from "@/components/providers/I18nProvider";
 
 interface ReviewRow {
   id: string;
   externalProductId: string;
-  previousPrice: number;
-  newPrice: number;
-  changePercent: number;
+  previousPrice: string;
+  newPrice: string;
+  changePercent: string;
   currency: string;
   orderId: string | null;
   orderReference: string | null;
@@ -29,7 +31,9 @@ interface ReviewRow {
 export function PriceReviewPanel({ reviews }: { reviews: ReviewRow[] }) {
   const router = useRouter();
   const { push } = useToast();
+  const { apiError, money, percent } = useFormat();
   const adminFetch = useAdminFetch();
+  const t = useTranslation();
   const [busyId, setBusyId] = useState<string | null>(null);
 
   async function decide(id: string, decision: "accepted" | "rejected") {
@@ -46,8 +50,8 @@ export function PriceReviewPanel({ reviews }: { reviews: ReviewRow[] }) {
       if (!response.ok) {
         push({
           tone: "error",
-          title: "The decision was not recorded",
-          description: payload.error ?? "Please try again.",
+          title: t("supplier.decisionFailed"),
+          description: apiError(payload.error) ?? t("toast.tryAgain"),
         });
         return;
       }
@@ -56,13 +60,13 @@ export function PriceReviewPanel({ reviews }: { reviews: ReviewRow[] }) {
         tone: "success",
         title:
           decision === "accepted"
-            ? "The new price was accepted"
-            : "The price change was rejected",
+            ? t("supplier.accepted")
+            : t("supplier.rejectedPrice"),
       });
 
       router.refresh();
     } catch {
-      push({ tone: "error", title: "Could not reach the server" });
+      push({ tone: "error", title: t("approval.offline") });
     } finally {
       setBusyId(null);
     }
@@ -72,11 +76,10 @@ export function PriceReviewPanel({ reviews }: { reviews: ReviewRow[] }) {
     <section className="nx-panel border-[var(--nx-warning-border)] overflow-hidden">
       <div className="border-b border-[var(--nx-border)] bg-[var(--nx-warning-muted)] px-4 py-3">
         <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-warning)]">
-          {reviews.length} price change{reviews.length === 1 ? "" : "s"} waiting for your review
+          {t("supplier.waiting", { count: reviews.length })}
         </h2>
         <p className="mt-0.5 text-[0.6875rem] text-[var(--nx-text-muted)]">
-          The supplier price moved after the customer checked out. The purchase is paused until you
-          decide.
+          {t("supplier.paused")}
         </p>
       </div>
 
@@ -103,17 +106,16 @@ export function PriceReviewPanel({ reviews }: { reviews: ReviewRow[] }) {
                       </span>
                     )}
                     <StatusBadge tone="warning" dot>
-                      {review.changePercent.toFixed(1)}% increase
+                      {percent(review.changePercent)} {t("supplier.increase")}
                     </StatusBadge>
                   </div>
 
                   <p className="mt-1 text-xs text-[var(--nx-text-muted)]">
-                    {review.previousPrice.toFixed(2)} → {review.newPrice.toFixed(2)}{" "}
-                    {review.currency}
+                    {money(review.previousPrice, review.currency)} → {money(review.newPrice, review.currency)}
                     {impact.currentMargin !== undefined && (
                       <>
-                        {" · margin "}
-                        {(impact.previousMargin ?? 0).toFixed(2)} →{" "}
+                        {` · ${t("supplier.marginWord")} `}
+                        {money(impact.previousMargin ?? 0, review.currency)} →{" "}
                         <span
                           className={
                             (impact.currentMargin ?? 0) < 0
@@ -121,7 +123,7 @@ export function PriceReviewPanel({ reviews }: { reviews: ReviewRow[] }) {
                               : "text-[var(--nx-text)]"
                           }
                         >
-                          {(impact.currentMargin ?? 0).toFixed(2)}
+                          {money(impact.currentMargin ?? 0, review.currency)}
                         </span>
                       </>
                     )}
@@ -136,7 +138,7 @@ export function PriceReviewPanel({ reviews }: { reviews: ReviewRow[] }) {
                     loading={busyId === review.id}
                     onClick={() => decide(review.id, "rejected")}
                   >
-                    Reject
+                    {t("supplier.reject")}
                   </Button>
                   <Button
                     type="button"
@@ -145,7 +147,7 @@ export function PriceReviewPanel({ reviews }: { reviews: ReviewRow[] }) {
                     loading={busyId === review.id}
                     onClick={() => decide(review.id, "accepted")}
                   >
-                    Accept new price
+                    {t("supplier.accept")}
                   </Button>
                 </div>
               </div>

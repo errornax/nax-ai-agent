@@ -1,4 +1,8 @@
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { formatDateTime } from "@/lib/i18n/format";
+import { getCopy } from "@/lib/i18n/copy";
+import { employeeDisplayName } from "@/lib/employees/display-name";
+import { accountRoleLabel, approvalStageLabel, recordStatusLabel } from "@/lib/i18n/labels";
 import { EmptyState } from "@/components/ui/EmptyState";
 
 interface ApprovalHistoryEntry {
@@ -18,13 +22,14 @@ interface ApprovalHistoryEntry {
  * Every entry names the administrator who made it, so the decision history is
  * always attributable.
  */
-export function ApprovalHistory({ approvals }: { approvals: ApprovalHistoryEntry[] }) {
+export async function ApprovalHistory({ approvals }: { approvals: ApprovalHistoryEntry[] }) {
+  const { locale, t } = await getCopy();
   if (approvals.length === 0) {
     return (
       <section className="nx-panel">
         <EmptyState
-          title="No decisions recorded yet"
-          description="Every approval, rejection and review request will be listed here."
+          title={t("empty.approvals.title")}
+          description={t("empty.approvals.description")}
         />
       </section>
     );
@@ -33,7 +38,7 @@ export function ApprovalHistory({ approvals }: { approvals: ApprovalHistoryEntry
   return (
     <section className="nx-panel overflow-hidden">
       <div className="border-b border-[var(--nx-border)] px-4 py-3">
-        <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">Decision history</h2>
+        <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">{t("approval.history")}</h2>
       </div>
 
       <ul className="divide-y divide-[var(--nx-border-subtle)]">
@@ -42,7 +47,7 @@ export function ApprovalHistory({ approvals }: { approvals: ApprovalHistoryEntry
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[0.8125rem] font-medium text-[var(--nx-text)]">
-                  {approval.stage.replace(/_/g, " ")}
+                  {approvalStageLabel(locale, approval.stage)}
                 </span>
                 <StatusBadge
                   tone={
@@ -53,7 +58,7 @@ export function ApprovalHistory({ approvals }: { approvals: ApprovalHistoryEntry
                         : "warning"
                   }
                 >
-                  {approval.status}
+                  {recordStatusLabel(locale, approval.status)}
                 </StatusBadge>
                 {approval.order && (
                   <a
@@ -66,13 +71,14 @@ export function ApprovalHistory({ approvals }: { approvals: ApprovalHistoryEntry
               </div>
 
               <span className="text-xs text-[var(--nx-text-subtle)]">
-                {approval.decidedAt ? new Date(approval.decidedAt).toLocaleString() : ""}
+                {approval.decidedAt ? formatDateTime(locale, approval.decidedAt) : ""}
               </span>
             </div>
 
             {approval.actor && (
               <p className="mt-1 text-xs text-[var(--nx-text-muted)]">
-                {approval.actor.name} · {approval.actor.role.replace(/_/g, " ").toLowerCase()}
+                {employeeDisplayName(approval.actor.role, locale, approval.actor.name)} ·{" "}
+                {accountRoleLabel(locale, approval.actor.role)}
               </p>
             )}
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { useI18n } from "@/components/providers/I18nProvider";
+import { employeeDisplayName } from "@/lib/employees/display-name";
 import { DEPARTMENTS, OFFICE_BOUNDS } from "@/lib/office/floor-plan";
 import type { OfficeEmployee } from "@/lib/types";
 
@@ -23,6 +25,7 @@ export function OfficeFloorPlan2D({
   selectedEmployeeId,
   onSelectEmployee,
 }: OfficeFloorPlan2DProps) {
+  const { locale } = useI18n();
   // The plan is drawn in a fixed 800 × 560 coordinate space and scaled to
   // fit, so the proportions never distort.
   const width = OFFICE_BOUNDS.width;
@@ -51,7 +54,7 @@ export function OfficeFloorPlan2D({
           y={padding}
           width={width * scale}
           height={depth * scale}
-          fill="#111621"
+          fill="#e8e2d9"
           stroke="var(--nx-border-strong)"
           strokeWidth={2}
           rx={8}
@@ -72,7 +75,7 @@ export function OfficeFloorPlan2D({
                 y={position.top - departmentDepth / 2}
                 width={departmentWidth}
                 height={departmentDepth}
-                fill={`${department.accent}14`}
+                fill={`${department.accent}18`}
                 stroke={department.accent}
                 strokeWidth={isFocused ? 2.5 : 1.2}
                 rx={6}
@@ -80,11 +83,11 @@ export function OfficeFloorPlan2D({
 
               <text
                 x={position.left}
-                y={position.top - departmentDepth / 2 + 16}
+                y={position.top - departmentDepth / 2 + 14}
                 textAnchor="middle"
-                fontSize={11}
+                fontSize={departmentWidth < 160 ? 8 : 11}
                 fontWeight={600}
-                fill="var(--nx-text)"
+                fill="#3c352e"
               >
                 {department.label}
               </text>
@@ -94,7 +97,7 @@ export function OfficeFloorPlan2D({
                 y={position.top - departmentDepth / 2 + 29}
                 textAnchor="middle"
                 fontSize={9}
-                fill="var(--nx-text-subtle)"
+                fill="#6b6154"
                 direction="rtl"
               >
                 {department.labelAr}
@@ -130,7 +133,7 @@ export function OfficeFloorPlan2D({
                 cy={position.top}
                 r={8}
                 fill={employee.accentColor}
-                stroke="#0b0e14"
+                stroke="#e8e2d9"
                 strokeWidth={2}
               />
 
@@ -149,7 +152,7 @@ export function OfficeFloorPlan2D({
                 fontWeight={600}
                 fill="var(--nx-text-secondary)"
               >
-                {employee.name.split(" ")[0]}
+                {employeeDisplayName(employee.role, locale, employee.name)}
               </text>
             </g>
           );

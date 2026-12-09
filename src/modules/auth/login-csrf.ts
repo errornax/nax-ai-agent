@@ -30,18 +30,18 @@
  */
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { CSRF_HEADER_NAME } from "./cookie-names";
+import { CSRF_HEADER_NAME, LOGIN_CSRF_COOKIE_NAME } from "./cookie-names";
+import { readCookieValue } from "./double-submit";
+
+export { LOGIN_CSRF_COOKIE_NAME } from "./cookie-names";
 
 /**
- * The cookie that carries the pre-login CSRF token.
+ * How long a pre-login token stays valid.
  *
- * It is deliberately a *different* cookie from the session CSRF token: the
- * session token is rotated on sign-in, and the pre-login token must remain
+ * The cookie is a different one from the session CSRF token: the session
+ * token is rotated on sign-in, and the pre-login token must remain
  * verifiable for the duration of the sign-in request.
  */
-export const LOGIN_CSRF_COOKIE_NAME = "nexus_login_csrf";
-
-/** How long a pre-login token stays valid. */
 export const LOGIN_CSRF_MAX_AGE_SECONDS = 60 * 60; // 1 hour
 
 export function generateLoginCsrfToken(): string {
@@ -103,22 +103,7 @@ export function originMatchesHost(request: Request): boolean {
  * The pre-login token carried by the request's cookie header.
  */
 export function readLoginCsrfCookie(request: Request): string | null {
-  const header = request.headers.get("cookie") ?? "";
-
-  const match = header
-    .split(";")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(`${LOGIN_CSRF_COOKIE_NAME}=`));
-
-  if (!match) return null;
-
-  const value = match.slice(LOGIN_CSRF_COOKIE_NAME.length + 1);
-
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
+  return readCookieValue(request.headers.get("cookie") ?? "", LOGIN_CSRF_COOKIE_NAME);
 }
 
 /**

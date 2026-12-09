@@ -1,3 +1,7 @@
+import { moneyIsNegative, type MoneyLike } from "@/lib/money";
+import { employeeDisplayName } from "@/lib/employees/display-name";
+import { formatMoney, formatPercent } from "@/lib/i18n/format";
+import { getCopy } from "@/lib/i18n/copy";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
@@ -8,17 +12,17 @@ interface PurchaseRequestRow {
   orderId: string;
   status: string;
   quantity: number;
-  unitCost: number;
-  totalCost: number;
-  revenueAmount: number;
-  expectedProfit: number;
-  marginPercent: number | null;
+  unitCost: MoneyLike;
+  totalCost: MoneyLike;
+  revenueAmount: MoneyLike;
+  expectedProfit: MoneyLike;
+  marginPercent: MoneyLike;
   currency: string;
   externalReference?: string | null;
   supplier: { name: string };
   order: { id: string; reference: string; status: string };
-  requester: { name: string } | null;
-  decider: { name: string } | null;
+  requester: { name: string; role: string } | null;
+  decider: { name: string; role: string } | null;
   decisionNote: string | null;
   decidedAt: Date | null;
 }
@@ -47,13 +51,14 @@ function statusTone(status: string) {
  * recording the supplier's reference — which is what happens when the
  * purchase is carried out through the human-assisted checkout.
  */
-export function PurchaseRequestTable({ requests }: { requests: PurchaseRequestRow[] }) {
+export async function PurchaseRequestTable({ requests }: { requests: PurchaseRequestRow[] }) {
+  const { locale, t } = await getCopy();
   if (requests.length === 0) {
     return (
       <section className="nx-panel">
         <EmptyState
-          title="No purchase requests"
-          description="A purchase request is raised once a supplier product and its price have been confirmed."
+          title={t("empty.purchases.title")}
+          description={t("empty.purchases.description")}
         />
       </section>
     );
@@ -64,13 +69,13 @@ export function PurchaseRequestTable({ requests }: { requests: PurchaseRequestRo
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>Order</TableHead>
-            <TableHead>Supplier</TableHead>
-            <TableHead align="center">Qty</TableHead>
-            <TableHead align="end">Total cost</TableHead>
-            <TableHead align="end">Margin</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead>Record</TableHead>
+            <TableHead>{t("common.order")}</TableHead>
+            <TableHead>{t("common.supplier")}</TableHead>
+            <TableHead align="center">{t("common.quantity")}</TableHead>
+            <TableHead align="end">{t("approval.totalCost")}</TableHead>
+            <TableHead align="end">{t("common.margin")}</TableHead>
+            <TableHead>{t("common.status")}</TableHead>
+            <TableHead>{t("common.record")}</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -85,7 +90,8 @@ export function PurchaseRequestTable({ requests }: { requests: PurchaseRequestRo
                 </a>
                 {request.requester && (
                   <span className="mt-0.5 block text-xs text-[var(--nx-text-subtle)]">
-                    raised by {request.requester.name}
+                    raised by{" "}
+                    {employeeDisplayName(request.requester.role, locale, request.requester.name)}
                   </span>
                 )}
               </TableCell>
@@ -96,21 +102,21 @@ export function PurchaseRequestTable({ requests }: { requests: PurchaseRequestRo
                 {request.quantity}
               </TableCell>
               <TableCell align="end" className="tabular-nums">
-                {request.totalCost.toFixed(2)} {request.currency}
+                {formatMoney(locale, request.totalCost, request.currency)}
               </TableCell>
               <TableCell align="end" className="tabular-nums">
                 <span
                   className={
-                    request.expectedProfit < 0
+                    moneyIsNegative(request.expectedProfit)
                       ? "text-[var(--nx-error)]"
                       : "text-[var(--nx-text)]"
                   }
                 >
-                  {request.expectedProfit.toFixed(2)}
+                  {formatMoney(locale, request.expectedProfit, request.currency)}
                 </span>
                 {request.marginPercent !== null && (
                   <span className="mt-0.5 block text-[0.6875rem] text-[var(--nx-text-subtle)]">
-                    {request.marginPercent.toFixed(1)}%
+                    {formatPercent(locale, request.marginPercent)}
                   </span>
                 )}
               </TableCell>

@@ -31,6 +31,8 @@ Everything else is **still open** and is listed in `KNOWN_ISSUES.md`.
 
 ### The verdict has not changed
 
+A fifth defect, **D-17**, was fixed later the same day. `checkDeliveryConditions` could report `satisfied: true` without a human delivery authorisation, and `prepareDelivery` queued the email on that flag. The authorisation is now required before preparation, dispatch and release. See `KNOWN_ISSUES.md`.
+
 **The company is still PARTIAL.** Roughly 70% of the application is genuinely real: the workflow,
 the state machines, the verification rules, the audit trail, the reports, the RBAC, the 3D office.
 The integration layer is mock or demo — no live AI model, no live payment gateway, no live
@@ -238,7 +240,7 @@ real administrator's credential file (defect D-15).
 See `KNOWN_ISSUES.md` for the full list with severities. The short version:
 
 - **D-05** — ESLint is not installed. `npm run lint` has never run. This is why D-13 survived.
-- **D-14** — no security headers.
+- **D-14** — clickjacking and content-type headers are set. Content-Security-Policy is not enforced. HSTS is off unless `NEXUS_ENABLE_HSTS=true`.
 - **D-11, D-12** — no live supplier, no email provider. Delivery emails are queued, not sent.
 - **D-06** — no order in the development database has ever been delivered.
 - **D-03, D-01, D-08, D-11b, D-15, D-16** — the low-severity items.
@@ -280,3 +282,66 @@ credentials the project does not have, and each adds a real-money risk surface.
 | `docs/ARCHITECTURE.md` | The design decisions behind the code |
 | `README.md` | The project overview |
 | `.cursor/rules/` | The Cursor project rules, always applied |
+
+---
+
+## 10. Security handoff — 28 November 2026
+
+The API security remediation is accepted provisionally. The office frontend and 3D work belong to Claude Code. The office tests and the office TypeScript errors are outside this handoff.
+
+### Completed findings
+
+- Unauthenticated calls to protected APIs returned HTTP 307 to `/login`. Middleware now returns **401** JSON for `/api/*`. Browser pages still redirect.
+- A signed-in user without the required permission also received HTTP 307, because API routes used the page guard. Protected API routes now use `enforceApiPermission` and return **403** JSON. Pages still redirect.
+- `POST /api/purchases/requests` accepted `purchases.view`, so a read-only account could raise a purchase request. It now requires `purchases.execute`.
+- `POST /api/orders/[id]/notes` accepted any signed-in session. It now requires `orders.update`.
+- Public `GET /api/health` included the administrator email and the raw database error text. The response now reports database status only. The error stays in the server log.
+- `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy` and `Permissions-Policy` are set on every route. `Strict-Transport-Security` is sent only when `NEXUS_ENABLE_HSTS=true`.
+
+Security-specific coverage is `tests/api-security.test.ts`. That file passed on its own. The full application suite is not claimed as passing: `tests/office.test.ts` still has two failures, and `tsc --noEmit` still reports three errors in the office files Claude is changing.
+
+### Permission split on the protected routes
+
+| Route | Permission |
+| --- | --- |
+| `GET /api/reports/export` | `financial.view` |
+| `POST /api/purchases/requests` and `POST /api/purchases/execute` | `purchases.execute` |
+| `POST /api/supplier/price-reviews` | `purchases.approve` |
+| `POST /api/payments/verify` | `payments.approve` |
+| `POST /api/payments/statements/import` and `POST /api/payments/reconcile` | `bank_statements.import` |
+| `POST /api/approvals/decide` | the gate permission (`payments.approve`, `purchases.approve`, or `deliveries.authorize`) |
+| `POST /api/deliveries/prepare` and `POST /api/quality/inspections` | `deliveries.execute` |
+| `PATCH /api/customers/[id]` | `customers.manage` |
+| `POST /api/orders/[id]/notes` | `orders.update` |
+| `POST /api/supplier/snapshots` | `supplier.manage` |
+| `POST /api/settings/ai` | `ai_settings.change` |
+| `POST /api/agents/orchestrate` | `agents.manage` |
+
+`GET /api/health`, `POST /api/auth/login`, and `/api/storefront/*` stay public. Storefront mutations keep their CSRF check. A cart change is limited to the cart identified by the caller's cookie.
+
+### CSP
+
+Content-Security-Policy is not enforced. A policy that is worth having still has to be proven against Next.js and the WebGL office. The candidate, to be tried in report-only mode first:
+
+`default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'`
+
+### DELIVERY role
+
+Do not change this assignment until the owner approves it.
+
+The DELIVERY role holds both `deliveries.authorize` and `deliveries.execute`. One account can grant the delivery gate and prepare the delivery that queues the activation-code email. Splitting them means the person who prepares the release cannot also approve it, so a second administrator has to authorise it first. `SUPER_ADMIN` would keep both, as the owner override.
+
+### Database migrations
+
+`prisma/dev.db` was not migrated during this work. It still has only `20260101000000_baseline` and `20261128000000_add_task_kind`.
+
+`prisma/migrations/20261128143000_one_approved_gate/` is present and unapplied on the development database. It adds a partial unique index so an order can have only one approved row per gate. The isolated test database applies it. Do not run `prisma migrate deploy` against the development database until the owner approves that.
+
+### Remaining security risks
+
+- The permission checked on each request is the role stored in the session token. A role change in the database applies after the session expires, goes idle, or is revoked. Middleware does not consult the revocation table; the API guard does.
+- Customer and order mutations are company-wide for staff who hold the permission. They are not limited to a personal owner.
+- `QUALITY_CONTROL` cannot call the inspection route, because that route requires `deliveries.execute`. That permission was not widened.
+- Logout does not send a CSRF header. `SameSite=Strict` keeps the session cookie off cross-site requests. The sign-out button was left unchanged.
+- Content-Security-Policy is still absent.
+- Email is still queued, not sent. No provider was configured.

@@ -1,8 +1,16 @@
 import { prisma } from "@/lib/prisma";
+import { moneyString, mulMoney } from "@/lib/money";
+import { formatMoney } from "@/lib/i18n/format";
+import { getCopy } from "@/lib/i18n/copy";
+import { presentProductTitle } from "@/lib/i18n/storefront-copy";
 import { getPaymentInstructions } from "@/modules/payments/instructions";
 import { PaymentInstructionsPanel } from "@/components/storefront/PaymentInstructionsPanel";
 import { OrderStatusTimeline } from "@/components/storefront/OrderStatusTimeline";
 import { PaymentReportForm } from "@/components/storefront/PaymentReportForm";
+import { TrackOrderForm } from "@/components/storefront/TrackOrderForm";
+import { isPlanSku, saleStageDescription, saleStageLabel } from "@/lib/workflow/subscription-sale";
+import { customerAccessGranted, customerMaySeeActivation } from "@/lib/workflow/sale-access";
+import { subscriptionStageOf } from "@/lib/services/subscription-handoff";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +19,7 @@ interface ConfirmationPageProps {
 }
 
 export default async function ConfirmationPage({ searchParams }: ConfirmationPageProps) {
+  const { locale, t } = await getCopy();
   const { ref, code } = await searchParams;
 
   const order = ref
@@ -18,34 +27,47 @@ export default async function ConfirmationPage({ searchParams }: ConfirmationPag
         where: { reference: ref },
         include: {
           customer: true,
-          items: true,
-          payments: true,
+          items: { include: { product: { select: { sku: true } } } },
+          payments: { include: { receipts: true, transferAccount: true } },
           storefrontItems: true,
+          handoff: true,
+          tracking: { select: { accessCode: true } },
         },
       })
     : null;
 
-  const instructions = await getPaymentInstructions();
-
-  if (!order) {
+  const granted = customerAccessGranted(order?.tracking?.accessCode, code);
+  if (!order || !granted || !code) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-16 sm:px-6">
-        <div className="nx-panel px-6 py-14 text-center">
-          <p className="text-sm font-medium text-[var(--nx-text)]">Order not found</p>
+        <div className="nx-panel px-6 py-8 text-center">
+          <p className="text-sm font-medium text-[var(--nx-text)]">{t("store.confirm.needCode")}</p>
           <p className="mx-auto mt-1.5 max-w-sm text-[0.8125rem] leading-relaxed text-[var(--nx-text-muted)]">
-            We could not find an order with that reference. Check the number on your confirmation,
-            or look it up on the order tracking page.
+            {t("store.confirm.needCodeHint")}
           </p>
+        </div>
+        <div className="mt-4">
+          <TrackOrderForm
+            action="/storefront/confirmation"
+            defaultReference={ref ?? ""}
+            defaultCode=""
+          />
         </div>
       </div>
     );
   }
 
+  const instructions = await getPaymentInstructions();
   const payment = order.payments[0];
+  const planOrder = order.items.some((item) => isPlanSku(item.product.sku));
+  const stage = planOrder ? subscriptionStageOf(order) : null;
+  const canSeeActivation = customerMaySeeActivation({
+    accessGranted: true,
+    handoffStatus: order.handoff?.status ?? null,
+  });
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
-      {/* Confirmation header */}
       <div className="nx-panel overflow-hidden">
         <div className="border-b border-[var(--nx-border)] bg-[var(--nx-success-muted)] px-5 py-5">
           <div className="flex items-start gap-3">
@@ -62,10 +84,10 @@ export default async function ConfirmationPage({ searchParams }: ConfirmationPag
             </span>
             <div>
               <h1 className="text-lg font-semibold tracking-tight text-[var(--nx-text)]">
-                Order received
+                {t("store.confirm.received")}
               </h1>
               <p className="mt-1 text-sm text-[var(--nx-text-secondary)]">
-                Thank you, {order.customer.name}. Your order has been recorded.
+                {t("store.confirm.thanksNamed", { name: order.customer.name })}
               </p>
             </div>
           </div>
@@ -73,82 +95,141 @@ export default async function ConfirmationPage({ searchParams }: ConfirmationPag
 
         <dl className="grid gap-px bg-[var(--nx-border-subtle)] sm:grid-cols-3">
           <div className="bg-[var(--nx-surface)] px-5 py-4">
-            <dt className="nx-eyebrow">Order number</dt>
+            <dt className="nx-eyebrow">{t("common.orderNumber")}</dt>
             <dd className="mt-1 font-mono text-sm font-semibold text-[var(--nx-accent)]">
               {order.reference}
             </dd>
           </div>
           <div className="bg-[var(--nx-surface)] px-5 py-4">
-            <dt className="nx-eyebrow">Tracking reference</dt>
-            <dd className="mt-1 font-mono text-sm font-semibold text-[var(--nx-text)]">
-              {code ?? "—"}
-            </dd>
+            <dt className="nx-eyebrow">{t("common.trackingReference")}</dt>
+            <dd className="mt-1 font-mono text-sm font-semibold text-[var(--nx-text)]">{code}</dd>
           </div>
           <div className="bg-[var(--nx-surface)] px-5 py-4">
-            <dt className="nx-eyebrow">Total</dt>
+            <dt className="nx-eyebrow">{t("common.total")}</dt>
             <dd className="mt-1 text-sm font-semibold tabular-nums text-[var(--nx-text)]">
-              {order.totalAmount.toFixed(2)} {order.currency}
+              {formatMoney(locale, order.totalAmount, order.currency)}
             </dd>
           </div>
         </dl>
       </div>
 
-      {/* Order status */}
       <section className="nx-panel mt-4 p-5">
-        <h2 className="text-sm font-semibold text-[var(--nx-text)]">Order status</h2>
-        <p className="mt-1 text-xs text-[var(--nx-text-muted)]">
-          Your order is currently awaiting payment. It will only be delivered after the payment is
-          received and verified, and an administrator authorises delivery.
-        </p>
-        <div className="mt-4">
-          <OrderStatusTimeline status={order.status} />
-        </div>
+        <h2 className="text-sm font-semibold text-[var(--nx-text)]">{t("store.confirm.status")}</h2>
+        {stage ? (
+          <div className="mt-3">
+            <p className="text-sm font-medium text-[var(--nx-text)]">{saleStageLabel(locale, stage)}</p>
+            <p className="mt-1 text-sm leading-relaxed text-[var(--nx-text-muted)]">
+              {saleStageDescription(locale, stage)}
+            </p>
+            {stage === "PAYMENT_REJECTED" && payment?.failureReason ? (
+              <p className="mt-2 text-sm text-[var(--nx-warning)]">{payment.failureReason}</p>
+            ) : null}
+          </div>
+        ) : (
+          <>
+            <p className="mt-1 text-xs text-[var(--nx-text-muted)]">{t("store.confirm.awaiting")}</p>
+            <div className="mt-4">
+              <OrderStatusTimeline status={order.status} />
+            </div>
+          </>
+        )}
       </section>
 
-      {/* Items */}
       <section className="nx-panel mt-4 overflow-hidden">
         <div className="border-b border-[var(--nx-border)] px-5 py-3">
-          <h2 className="text-sm font-semibold text-[var(--nx-text)]">Your items</h2>
+          <h2 className="text-sm font-semibold text-[var(--nx-text)]">{t("store.confirm.items")}</h2>
         </div>
         <ul className="divide-y divide-[var(--nx-border-subtle)]">
           {order.items.map((item) => (
             <li key={item.id} className="flex items-center justify-between gap-3 px-5 py-3">
               <span className="min-w-0 text-sm text-[var(--nx-text-secondary)]">
-                {item.name}
-                <span className="ms-2 text-xs text-[var(--nx-text-subtle)]">
-                  × {item.quantity}
-                </span>
+                {presentProductTitle(locale, item.name)}
+                <span className="ms-2 text-xs text-[var(--nx-text-subtle)]">× {item.quantity}</span>
               </span>
               <span className="shrink-0 text-sm tabular-nums text-[var(--nx-text)]">
-                {(item.unitPrice * item.quantity).toFixed(2)}
+                {formatMoney(locale, mulMoney(item.unitPrice, item.quantity), order.currency)}
               </span>
             </li>
           ))}
         </ul>
       </section>
 
-      {/* Payment instructions */}
-      <PaymentInstructionsPanel
-        instructions={instructions}
-        amount={order.totalAmount}
-        currency={order.currency}
-        reference={order.reference}
-        paymentMethod={payment?.provider ?? null}
-      />
-
-      {/* The payment report form is only shown while the order is still
-          awaiting payment. */}
-      {order.status === "AWAITING_CUSTOMER_PAYMENT" && (
-        <PaymentReportForm
-          orderId={order.id}
-          amount={order.totalAmount}
+      {payment?.transferAccount ? (
+        <section className="nx-panel mt-4 p-5">
+          <h2 className="text-sm font-semibold text-[var(--nx-text)]">{t("store.pay.instructions")}</h2>
+          <p className="mt-1 text-sm text-[var(--nx-text)]">
+            {formatMoney(locale, order.totalAmount, order.currency)}
+          </p>
+          <dl className="mt-3 space-y-2 text-sm">
+            <div className="flex justify-between gap-3">
+              <dt className="text-[var(--nx-text-muted)]">{payment.transferAccount.name}</dt>
+              <dd>{payment.transferAccount.bankName}</dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt className="text-[var(--nx-text-muted)]">{t("common.name")}</dt>
+              <dd>{payment.transferAccount.accountHolder}</dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt className="text-[var(--nx-text-muted)]">IBAN</dt>
+              <dd className="font-mono">{payment.transferAccount.iban}</dd>
+            </div>
+          </dl>
+          {payment.transferAccount.instructions ? (
+            <p className="mt-3 text-sm leading-relaxed text-[var(--nx-text-secondary)]">
+              {payment.transferAccount.instructions}
+            </p>
+          ) : null}
+        </section>
+      ) : (
+        <PaymentInstructionsPanel
+          instructions={instructions}
+          amount={moneyString(order.totalAmount)}
           currency={order.currency}
+          reference={order.reference}
+          paymentMethod={payment?.provider ?? null}
         />
       )}
 
-      <p className="mt-6 text-center text-xs text-[var(--nx-text-muted)]">
-        Keep your order number and tracking reference — you will need them to check progress.
-      </p>
+      {payment?.receipts && payment.receipts.length > 0 ? (
+        <section className="nx-panel mt-4 p-5">
+          <h2 className="text-sm font-semibold text-[var(--nx-text)]">{t("sale.receipt")}</h2>
+          <ul className="mt-3 space-y-2">
+            {payment.receipts.map((receipt) => (
+              <li key={receipt.id}>
+                <a
+                  className="text-sm text-[var(--nx-accent)] underline"
+                  href={`/api/storefront/orders/${order.id}/receipts/${receipt.id}?code=${encodeURIComponent(code)}`}
+                >
+                  {receipt.filename}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {(order.status === "AWAITING_CUSTOMER_PAYMENT" || order.status === "PAYMENT_FAILED") && (
+        <PaymentReportForm
+          orderId={order.id}
+          amount={moneyString(order.totalAmount)}
+          currency={order.currency}
+          accessCode={code}
+          lockedProvider={planOrder ? "bank_transfer" : undefined}
+        />
+      )}
+
+      {canSeeActivation && order.handoff ? (
+        <section className="nx-panel mt-4 p-5">
+          <h2 className="text-sm font-semibold text-[var(--nx-text)]">{t("sale.customer.activation")}</h2>
+          <p className="mt-2 font-mono text-sm text-[var(--nx-text)]">{order.handoff.activationCode}</p>
+          <p className="mt-3 text-sm text-[var(--nx-text-secondary)]">{order.handoff.activationMethod}</p>
+          <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-[var(--nx-text)]">
+            {order.handoff.instructions}
+          </p>
+        </section>
+      ) : null}
+
+      <p className="mt-6 text-center text-xs text-[var(--nx-text-muted)]">{t("store.confirm.keep")}</p>
     </div>
   );
 }

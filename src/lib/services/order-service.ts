@@ -11,8 +11,10 @@
  * invents an activation code.
  */
 
+import { compareMoney, moneyString, mulMoney, sumMoney, type MoneyLike } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
 import { writeAuditLog } from "@/lib/audit";
+import { OrderLockError, withOrderWriteLock, type OrderTx } from "@/lib/services/order-write-lock";
 import { logger } from "@/lib/logger";
 import {
   assertTransition,
@@ -30,6 +32,7 @@ import {
   targetStatusFor,
   type ApprovalStage,
 } from "@/lib/workflow/approvals";
+import { isPlanSku } from "@/lib/workflow/subscription-sale";
 
 export class OrderServiceError extends Error {
   constructor(message: string) {
@@ -55,7 +58,7 @@ export interface CreateOrderInput {
   items: Array<{
     productId: string;
     name: string;
-    unitPrice: number;
+    unitPrice: MoneyLike;
     quantity?: number;
   }>;
   currency?: string;
@@ -82,7 +85,7 @@ export async function createOrder(
   input: CreateOrderInput,
 ): Promise<{ id: string; reference: string; duplicate: boolean }> {
   const currency = input.currency ?? "SAR";
-  const total = input.items.reduce((sum, item) => sum + item.unitPrice * (item.quantity ?? 1), 0);
+  const total = sumMoney(input.items.map((item) => mulMoney(item.unitPrice, item.quantity ?? 1)));
   const email = input.customer.email.toLowerCase();
 
   // --- Duplicate detection ---------------------------------------------
@@ -162,7 +165,7 @@ export async function createOrder(
         create: input.items.map((item) => ({
           productId: item.productId,
           name: item.name,
-          unitPrice: item.unitPrice,
+          unitPrice: moneyString(item.unitPrice),
           quantity: item.quantity ?? 1,
         })),
       },
@@ -200,35 +203,74 @@ export async function createOrder(
 
 /**
  * Move an order to a new status, enforcing the state machine.
- * The status change and its audit record are written together.
+ *
+ * The status change and its audit record commit together. Pass `tx` when the
+ * caller already holds the order lock. Otherwise this function takes that lock
+ * and re-reads the order before the transition.
  */
 export async function transitionOrder(
   orderId: string,
   to: OrderStatus,
-  options: { actorId?: string | null; detail?: Record<string, unknown> } = {},
+  options: { actorId?: string | null; detail?: Record<string, unknown>; tx?: OrderTx } = {},
 ): Promise<OrderStatus> {
-  const order = await prisma.order.findUnique({ where: { id: orderId } });
+  if (options.tx) {
+    return applyOrderTransition(options.tx, orderId, to, options);
+  }
+
+  try {
+    return await withOrderWriteLock(orderId, (tx) => applyOrderTransition(tx, orderId, to, options));
+  } catch (error) {
+    if (error instanceof OrderLockError) {
+      throw new OrderServiceError(`Order ${orderId} does not exist.`);
+    }
+    throw error;
+  }
+}
+
+async function applyOrderTransition(
+  tx: OrderTx,
+  orderId: string,
+  to: OrderStatus,
+  options: { actorId?: string | null; detail?: Record<string, unknown> },
+): Promise<OrderStatus> {
+  const order = await tx.order.findUnique({ where: { id: orderId } });
   if (!order) throw new OrderServiceError(`Order ${orderId} does not exist.`);
 
   const from = order.status as OrderStatus;
 
-  // Guard: refuse to act on an order whose status we do not recognise.
   if (!isOrderStatus(from)) {
     throw new OrderServiceError(`Order ${orderId} has an unknown status "${from}".`);
   }
 
+  if (from === to) return from;
+
   const next = assertTransition(from, to);
 
-  await prisma.order.update({ where: { id: orderId }, data: { status: next } });
+  if (from === "PAYMENT_APPROVED" && next === "DELIVERY_AUTHORIZED") {
+    const items = await tx.orderItem.findMany({
+      where: { orderId },
+      include: { product: { select: { sku: true } } },
+    });
+    if (!items.some((item) => isPlanSku(item.product.sku))) {
+      throw new OrderServiceError(
+        "Only a subscription plan can move from payment approval to delivery.",
+      );
+    }
+  }
 
-  await writeAuditLog({
-    entityType: "Order",
-    entityId: orderId,
-    orderId,
-    action: "order.status_changed",
-    actorId: options.actorId ?? null,
-    detail: { from, to: next, ...(options.detail ?? {}) },
-  });
+  await tx.order.update({ where: { id: orderId }, data: { status: next } });
+
+  await writeAuditLog(
+    {
+      entityType: "Order",
+      entityId: orderId,
+      orderId,
+      action: "order.status_changed",
+      actorId: options.actorId ?? null,
+      detail: { from, to: next, ...(options.detail ?? {}) },
+    },
+    tx,
+  );
 
   return next;
 }
@@ -289,38 +331,47 @@ export async function verifyPayment(
     actorId?: string | null;
   },
 ): Promise<void> {
-  const payment = await prisma.payment.findUnique({ where: { id: paymentId } });
-  if (!payment || payment.orderId !== orderId) {
-    throw new OrderServiceError(`Payment ${paymentId} does not belong to order ${orderId}.`);
-  }
+  await withOrderWriteLock(orderId, async (tx) => {
+    const payment = await tx.payment.findUnique({ where: { id: paymentId } });
+    if (!payment || payment.orderId !== orderId) {
+      throw new OrderServiceError(`Payment ${paymentId} does not belong to order ${orderId}.`);
+    }
 
-  const method = assertPaymentVerifiable({
-    status: "verified",
-    provider: payment.provider,
-    amount: payment.amount,
-    currency: payment.currency,
-    gatewayReference: input.gatewayReference,
-    verificationMethod: input.verificationMethod,
-    expectedAmount: payment.amount,
-  });
+    if (payment.status === "verified" && payment.gatewayReference === input.gatewayReference) {
+      return;
+    }
 
-  await prisma.payment.update({
-    where: { id: paymentId },
-    data: {
+    const method = assertPaymentVerifiable({
       status: "verified",
+      provider: payment.provider,
+      amount: payment.amount,
+      currency: payment.currency,
       gatewayReference: input.gatewayReference,
-      verificationMethod: method,
-      verifiedAt: new Date(),
-    },
-  });
+      verificationMethod: input.verificationMethod,
+      expectedAmount: payment.amount,
+    });
 
-  await writeAuditLog({
-    entityType: "Payment",
-    entityId: paymentId,
-    orderId,
-    action: "payment.verified",
-    actorId: input.actorId ?? null,
-    detail: { gatewayReference: input.gatewayReference, verificationMethod: method },
+    await tx.payment.update({
+      where: { id: paymentId },
+      data: {
+        status: "verified",
+        gatewayReference: input.gatewayReference,
+        verificationMethod: method,
+        verifiedAt: new Date(),
+      },
+    });
+
+    await writeAuditLog(
+      {
+        entityType: "Payment",
+        entityId: paymentId,
+        orderId,
+        action: "payment.verified",
+        actorId: input.actorId ?? null,
+        detail: { gatewayReference: input.gatewayReference, verificationMethod: method },
+      },
+      tx,
+    );
   });
 }
 
@@ -334,16 +385,33 @@ export async function decideApprovalGate(
   decision: "approved" | "rejected",
   actorId: string,
   note?: string,
+  tx?: OrderTx,
+): Promise<void> {
+  if (tx) {
+    await writeGateDecision(tx, orderId, stage, decision, actorId, note);
+    return;
+  }
+
+  await withOrderWriteLock(orderId, (db) => writeGateDecision(db, orderId, stage, decision, actorId, note));
+}
+
+async function writeGateDecision(
+  tx: OrderTx,
+  orderId: string,
+  stage: ApprovalStage,
+  decision: "approved" | "rejected",
+  actorId: string,
+  note?: string,
 ): Promise<void> {
   const decision_ = decideApproval(stage, decision, actorId, note);
 
-  const existing = await prisma.approval.findFirst({
+  const existing = await tx.approval.findFirst({
     where: { orderId, stage },
     orderBy: { createdAt: "desc" },
   });
 
   if (existing) {
-    await prisma.approval.update({
+    await tx.approval.update({
       where: { id: existing.id },
       data: {
         status: decision_.status,
@@ -353,7 +421,7 @@ export async function decideApprovalGate(
       },
     });
   } else {
-    await prisma.approval.create({
+    await tx.approval.create({
       data: {
         orderId,
         stage: decision_.stage,
@@ -365,14 +433,17 @@ export async function decideApprovalGate(
     });
   }
 
-  await writeAuditLog({
-    entityType: "Approval",
-    entityId: existing?.id ?? `${orderId}:${stage}`,
-    orderId,
-    action: `approval.${decision_.status}`,
-    actorId: decision_.actorId,
-    detail: { stage: decision_.stage, note: decision_.note },
-  });
+  await writeAuditLog(
+    {
+      entityType: "Approval",
+      entityId: existing?.id ?? `${orderId}:${stage}`,
+      orderId,
+      action: `approval.${decision_.status}`,
+      actorId: decision_.actorId,
+      detail: { stage: decision_.stage, note: decision_.note },
+    },
+    tx,
+  );
 }
 
 /**
@@ -385,22 +456,32 @@ export async function applyApprovalGate(
   actorId: string,
   note?: string,
 ): Promise<OrderStatus> {
-  const order = await prisma.order.findUnique({
-    where: { id: orderId },
-    include: { approvals: true },
-  });
-  if (!order) throw new OrderServiceError(`Order ${orderId} does not exist.`);
+  try {
+    return await withOrderWriteLock(orderId, async (tx) => {
+      const current = await tx.order.findUnique({
+        where: { id: orderId },
+        include: { approvals: true },
+      });
+      if (!current) throw new OrderServiceError(`Order ${orderId} does not exist.`);
 
-  if (hasApproval(order.approvals, stage)) {
-    throw new OrderServiceError(`The "${stage}" gate has already been approved for this order.`);
+      if (hasApproval(current.approvals, stage)) {
+        throw new OrderServiceError(`The "${stage}" gate has already been approved for this order.`);
+      }
+
+      await decideApprovalGate(orderId, stage, "approved", actorId, note, tx);
+
+      return transitionOrder(orderId, targetStatusFor(stage), {
+        actorId,
+        detail: { stage },
+        tx,
+      });
+    });
+  } catch (error) {
+    if (error instanceof OrderLockError) {
+      throw new OrderServiceError(`Order ${orderId} does not exist.`);
+    }
+    throw error;
   }
-
-  await decideApprovalGate(orderId, stage, "approved", actorId, note);
-
-  return transitionOrder(orderId, targetStatusFor(stage), {
-    actorId,
-    detail: { stage },
-  });
 }
 
 /**
@@ -452,7 +533,7 @@ export async function validateOrder(
     throw new OrderServiceError("An order must have at least one item.");
   }
 
-  if (order.totalAmount <= 0) {
+  if (compareMoney(order.totalAmount, 0) <= 0) {
     throw new OrderServiceError("An order must have a positive total.");
   }
 

@@ -3,7 +3,8 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useTheme } from "@/components/providers/ThemeProvider";
 import { useI18n } from "@/components/providers/I18nProvider";
-import { LOCALE_LABEL, LOCALES, type Locale } from "@/lib/i18n/translations";
+import { LanguageSwitcher } from "@/components/i18n/LanguageSwitcher";
+import { accountRoleLabel } from "@/lib/i18n/labels";
 import { Dropdown } from "@/components/ui/Dropdown";
 import { NotificationCenter, type NotificationItem } from "./NotificationCenter";
 import { GlobalSearch, type SearchResult } from "./GlobalSearch";
@@ -24,7 +25,7 @@ export function TopNav({
   account: { name: string; email: string; role: string } | null;
 }) {
   const { theme, toggleTheme } = useTheme();
-  const { locale, setLocale, t } = useI18n();
+  const { locale, t } = useI18n();
 
   return (
     <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-[var(--nx-border)] bg-[var(--nx-bg)]/85 px-4 backdrop-blur-md">
@@ -45,24 +46,7 @@ export function TopNav({
 
       <div className="ms-auto flex shrink-0 items-center gap-1.5">
         {/* Language switch */}
-        <Dropdown
-          label={t("header.language")}
-          trigger={
-            <span className="flex h-9 items-center gap-1.5 rounded-[9px] px-2.5 text-[0.8125rem] font-medium text-[var(--nx-text-secondary)] transition hover:bg-[var(--nx-surface-elevated)] hover:text-[var(--nx-text)]">
-              <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden>
-                <circle cx="10" cy="10" r="7.25" stroke="currentColor" strokeWidth="1.4" />
-                <path d="M2.75 10h14.5M10 2.75c1.9 2 2.9 4.5 2.9 7.25S11.9 15.25 10 17.25c-1.9-2-2.9-4.5-2.9-7.25S8.1 4.75 10 2.75Z" stroke="currentColor" strokeWidth="1.4" />
-              </svg>
-              <span className="hidden sm:inline">{LOCALE_LABEL[locale]}</span>
-            </span>
-          }
-          items={LOCALES.map((code: Locale) => ({
-            id: code,
-            label: LOCALE_LABEL[code],
-            description: code === "ar" ? "RTL layout" : "LTR layout",
-            onSelect: () => setLocale(code),
-          }))}
-        />
+        <LanguageSwitcher />
 
         {/* Theme switch */}
         <button
@@ -129,10 +113,10 @@ export function TopNav({
           items={[
             {
               id: "identity",
-              label: account?.name ?? "Not signed in",
+              label: account?.name ?? t("common.notSignedIn"),
               description: account?.email,
             },
-            { id: "role", label: account?.role ?? "—", description: "Signed-in role" },
+            { id: "role", label: account ? accountRoleLabel(locale, account.role) : "—", description: t("common.signedInRole") },
             {
               id: "settings",
               label: t("nav.settings"),
@@ -142,7 +126,7 @@ export function TopNav({
             },
             {
               id: "logout",
-              label: "Sign out",
+              label: t("common.signOut"),
               destructive: true,
               onSelect: async () => {
                 await fetch("/api/auth/logout", { method: "POST" });

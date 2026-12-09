@@ -1,4 +1,6 @@
 import { prisma } from "@/lib/prisma";
+import { formatDate, formatDateTime, formatMoney } from "@/lib/i18n/format";
+import { getCopy } from "@/lib/i18n/copy";
 import { requirePermission } from "@/modules/auth/guards";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -19,6 +21,7 @@ export const dynamic = "force-dynamic";
  */
 export default async function ReconciliationPage() {
   await requirePermission("bank_statements.import");
+  const { locale, t } = await getCopy();
 
   const [transactions, batches] = await Promise.all([
     prisma.bankTransaction.findMany({
@@ -42,9 +45,9 @@ export default async function ReconciliationPage() {
   return (
     <div>
       <PageHeader
-        title="Bank reconciliation"
-        description="Import a statement file and match it against open customer payments. A transaction is never matched on amount alone — a reference and a date window are also required."
-        breadcrumbs={[{ label: "Payments", href: "/payments" }, { label: "Reconciliation" }]}
+        title={t("page.reconciliation.title")}
+        description={t("page.reconciliation.subtitle")}
+        breadcrumbs={[{ label: t("nav.payments"), href: "/payments" }, { label: t("page.reconciliation.title") }]}
       />
 
       <div className="grid gap-4 xl:grid-cols-[22rem_1fr]">
@@ -63,14 +66,14 @@ export default async function ReconciliationPage() {
           </section>
 
           <section className="nx-panel p-4">
-            <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">Summary</h2>
+            <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">{t("common.summary")}</h2>
             <dl className="mt-3 space-y-2 text-[0.8125rem]">
               {(
                 [
-                  ["Unmatched", counts.UNMATCHED],
-                  ["Matched", counts.MATCHED],
-                  ["Needs review", counts.NEEDS_REVIEW],
-                  ["Duplicate", counts.DUPLICATE],
+                  [t("recon.UNMATCHED"), counts.UNMATCHED],
+                  [t("recon.MATCHED"), counts.MATCHED],
+                  [t("recon.NEEDS_REVIEW"), counts.NEEDS_REVIEW],
+                  [t("recon.DUPLICATE"), counts.DUPLICATE],
                 ] as const
               ).map(([label, value]) => (
                 <div key={label} className="flex justify-between gap-3">
@@ -82,17 +85,21 @@ export default async function ReconciliationPage() {
           </section>
 
           <section className="nx-panel p-4">
-            <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">Import history</h2>
+            <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">{t("payments.importHistory")}</h2>
             {batches.length === 0 ? (
-              <p className="mt-2 text-xs text-[var(--nx-text-subtle)]">Nothing imported yet.</p>
+              <p className="mt-2 text-xs text-[var(--nx-text-subtle)]">{t("empty.reconciliationHistory")}</p>
             ) : (
               <ul className="mt-3 space-y-2.5">
                 {batches.map((batch) => (
                   <li key={batch.id} className="text-xs">
                     <p className="truncate text-[var(--nx-text)]">{batch.filename}</p>
                     <p className="mt-0.5 text-[var(--nx-text-subtle)]">
-                      {batch.importedCount} imported · {batch.duplicateCount} duplicate ·{" "}
-                      {new Date(batch.createdAt).toLocaleString()}
+                      {t("recon.batch", {
+                        imported: batch.importedCount,
+                        duplicate: batch.duplicateCount,
+                      })}
+                      {" · "}
+                      {formatDateTime(locale, batch.createdAt)}
                     </p>
                   </li>
                 ))}
@@ -107,33 +114,31 @@ export default async function ReconciliationPage() {
           <section className="nx-panel overflow-hidden">
             <div className="border-b border-[var(--nx-border)] px-4 py-3">
               <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">
-                Imported transactions
+                {t("recon.imported")}
               </h2>
             </div>
 
             {transactions.length === 0 ? (
               <EmptyState
-                title="No transactions imported"
-                description="Import a statement file to begin reconciling."
+                title={t("payments.noneImported")}
+                description={t("empty.reconciliation")}
               />
             ) : (
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Date</TableHead>
-                    <TableHead align="end">Amount</TableHead>
-                    <TableHead>Reference</TableHead>
-                    <TableHead>Counterparty</TableHead>
-                    <TableHead>Status</TableHead>
+                    <TableHead>{t("common.date")}</TableHead>
+                    <TableHead align="end">{t("common.amount")}</TableHead>
+                    <TableHead>{t("common.reference")}</TableHead>
+                    <TableHead>{t("common.counterparty")}</TableHead>
+                    <TableHead>{t("common.status")}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {transactions.map((transaction) => (
                     <TableRow key={transaction.id}>
                       <TableCell className="whitespace-nowrap text-[var(--nx-text-muted)]">
-                        {transaction.valueDate
-                          ? new Date(transaction.valueDate).toLocaleDateString()
-                          : "—"}
+                        {transaction.valueDate ? formatDate(locale, transaction.valueDate) : "—"}
                       </TableCell>
                       <TableCell align="end" className="tabular-nums">
                         <span
@@ -144,7 +149,7 @@ export default async function ReconciliationPage() {
                           }
                         >
                           {transaction.direction === "debit" ? "−" : "+"}
-                          {transaction.amount.toFixed(2)} {transaction.currency}
+                          {formatMoney(locale, transaction.amount, transaction.currency)}
                         </span>
                       </TableCell>
                       <TableCell className="font-mono text-[0.6875rem] text-[var(--nx-text-muted)]">
@@ -165,7 +170,12 @@ export default async function ReconciliationPage() {
                                   : "info"
                           }
                         >
-                          {transaction.status.replace(/_/g, " ").toLowerCase()}
+                          {transaction.status === "MATCHED" ||
+                          transaction.status === "UNMATCHED" ||
+                          transaction.status === "NEEDS_REVIEW" ||
+                          transaction.status === "DUPLICATE"
+                            ? t(`recon.${transaction.status}`)
+                            : transaction.status}
                         </StatusBadge>
                       </TableCell>
                     </TableRow>

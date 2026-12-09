@@ -4,16 +4,18 @@ import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
+import { useTranslation } from "@/components/providers/I18nProvider";
+import type { TranslationKey } from "@/lib/i18n/translations";
 
-const REPORTS = [
-  { value: "summary", label: "Financial summary" },
-  { value: "revenue", label: "Revenue over time" },
-  { value: "products", label: "Product profitability" },
-  { value: "suppliers", label: "Supplier profitability" },
-  { value: "conversion", label: "Order conversion" },
-  { value: "failed", label: "Failed orders" },
-  { value: "reconciliation", label: "Payment reconciliation" },
-  { value: "productivity", label: "Employee productivity" },
+const REPORTS: Array<{ value: string; label: TranslationKey }> = [
+  { value: "summary", label: "finance.report.summary" },
+  { value: "revenue", label: "finance.report.revenue" },
+  { value: "products", label: "finance.report.products" },
+  { value: "suppliers", label: "finance.report.suppliers" },
+  { value: "conversion", label: "finance.report.conversion" },
+  { value: "failed", label: "finance.report.failed" },
+  { value: "reconciliation", label: "finance.report.reconciliation" },
+  { value: "productivity", label: "finance.report.productivity" },
 ];
 
 /**
@@ -23,6 +25,7 @@ const REPORTS = [
  * generates the file from exactly the same functions the screen uses.
  */
 export function ReportExportBar({ from, to }: { from: string; to: string }) {
+  const t = useTranslation();
   const [start, setStart] = useState(from);
   const [end, setEnd] = useState(to);
   const [report, setReport] = useState("summary");
@@ -39,7 +42,7 @@ export function ReportExportBar({ from, to }: { from: string; to: string }) {
           htmlFor="report-from"
           className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
         >
-          From
+          {t("finance.from")}
         </label>
         <Input
           id="report-from"
@@ -55,7 +58,7 @@ export function ReportExportBar({ from, to }: { from: string; to: string }) {
           htmlFor="report-to"
           className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
         >
-          To
+          {t("finance.to")}
         </label>
         <Input
           id="report-to"
@@ -71,23 +74,23 @@ export function ReportExportBar({ from, to }: { from: string; to: string }) {
           htmlFor="report-select"
           className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
         >
-          Report
+          {t("finance.report")}
         </label>
         <Select
           id="report-select"
           value={report}
           onChange={(event) => setReport(event.target.value)}
-          options={REPORTS}
+          options={REPORTS.map((item) => ({ value: item.value, label: t(item.label) }))}
           className="mt-1.5"
         />
       </div>
 
       <div className="flex gap-2">
         <Button type="button" variant="secondary" onClick={() => download("csv")}>
-          Export CSV
+          {t("finance.exportCsv")}
         </Button>
         <Button type="button" variant="primary" onClick={() => download("xlsx")}>
-          Export Excel
+          {t("finance.exportExcel")}
         </Button>
       </div>
     </div>

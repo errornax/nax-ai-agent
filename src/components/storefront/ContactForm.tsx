@@ -4,16 +4,26 @@ import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/Toast";
+import { useFormat } from "@/components/providers/useFormat";
+import { useTranslation } from "@/components/providers/I18nProvider";
 import { useStorefrontFetch } from "./useStorefrontFetch";
 
-export function ContactForm() {
+export function ContactForm({
+  initialMessage = "",
+  manualReview = false,
+}: {
+  initialMessage?: string;
+  manualReview?: boolean;
+}) {
   const { push } = useToast();
+  const t = useTranslation();
+  const format = useFormat();
   const storefrontFetch = useStorefrontFetch();
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [orderNumber, setOrderNumber] = useState("");
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState(initialMessage);
   const [submitting, setSubmitting] = useState(false);
   const [sent, setSent] = useState(false);
 
@@ -32,8 +42,8 @@ export function ContactForm() {
       if (!response.ok) {
         push({
           tone: "error",
-          title: "Could not send your message",
-          description: payload.error ?? "Please try again.",
+          title: t("store.contact.failed"),
+          description: format.apiError(payload.error) ?? t("toast.tryAgain"),
         });
         setSubmitting(false);
         return;
@@ -47,8 +57,8 @@ export function ContactForm() {
     } catch {
       push({
         tone: "error",
-        title: "Could not reach the server",
-        description: "Check your connection and try again.",
+        title: t("store.contact.offline"),
+        description: t("store.contact.offlineBody"),
       });
     } finally {
       setSubmitting(false);
@@ -69,13 +79,12 @@ export function ContactForm() {
             />
           </svg>
         </span>
-        <p className="mt-4 text-sm font-medium text-[var(--nx-text)]">Message received</p>
+        <p className="mt-4 text-sm font-medium text-[var(--nx-text)]">{t("store.contact.received")}</p>
         <p className="mx-auto mt-1.5 max-w-sm text-[0.8125rem] leading-relaxed text-[var(--nx-text-muted)]">
-          Our support team will reply to your email address. If your question is about an order,
-          include the order number so we can find it quickly.
+          {t("store.contact.receivedBody")}
         </p>
         <Button variant="ghost" className="mt-5" onClick={() => setSent(false)}>
-          Send another message
+          {t("store.contact.another")}
         </Button>
       </div>
     );
@@ -83,20 +92,28 @@ export function ContactForm() {
 
   return (
     <form onSubmit={handleSubmit} className="nx-panel space-y-4 p-5" noValidate>
-      <h2 className="text-sm font-semibold text-[var(--nx-text)]">Send a message</h2>
+      <h2 className="text-sm font-semibold text-[var(--nx-text)]">{t("store.contact.sendTitle")}</h2>
+      {manualReview && (
+        <div className="rounded-[10px] border border-[var(--nx-border)] bg-[var(--nx-surface-inset)] px-3 py-3">
+          <p className="text-sm font-medium text-[var(--nx-text)]">{t("store.contact.manualTitle")}</p>
+          <p className="mt-1 text-[0.8125rem] leading-relaxed text-[var(--nx-text-muted)]">
+            {t("store.contact.manualBody")}
+          </p>
+        </div>
+      )}
 
       <Input
-        label="Your name"
+        label={t("store.contact.name")}
         required
         value={name}
         onChange={(event) => setName(event.target.value)}
-        placeholder="Your full name"
+        placeholder={t("store.contact.namePlaceholder")}
         autoComplete="name"
       />
 
       <Input
         type="email"
-        label="Your email"
+        label={t("store.contact.email")}
         required
         dir="ltr"
         value={email}
@@ -106,12 +123,12 @@ export function ContactForm() {
       />
 
       <Input
-        label="Order number (optional)"
+        label={t("store.contact.order")}
         dir="ltr"
         value={orderNumber}
         onChange={(event) => setOrderNumber(event.target.value)}
         placeholder="NX-2026-000001"
-        hint="Include it if your message is about a specific order."
+        hint={t("store.contact.orderHint")}
       />
 
       <div className="flex flex-col gap-1.5">
@@ -119,7 +136,7 @@ export function ContactForm() {
           htmlFor="support-message"
           className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
         >
-          Message
+          {t("store.contact.message")}
         </label>
         <textarea
           id="support-message"
@@ -127,13 +144,13 @@ export function ContactForm() {
           required
           value={message}
           onChange={(event) => setMessage(event.target.value)}
-          placeholder="How can we help?"
+          placeholder={t("store.contact.placeholder")}
           className="w-full rounded-[10px] border border-[var(--nx-border-strong)] bg-[var(--nx-surface-inset)] px-3 py-2 text-sm text-[var(--nx-text)] placeholder:text-[var(--nx-text-subtle)] transition-[border-color,box-shadow] focus:border-[var(--nx-accent)] focus:outline-none focus:shadow-[0_0_0_3px_var(--nx-ring)]"
         />
       </div>
 
       <Button type="submit" variant="primary" fullWidth loading={submitting}>
-        Send message
+        {t("store.contact.send")}
       </Button>
     </form>
   );

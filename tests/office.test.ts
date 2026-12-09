@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { parseAvatar, DEFAULT_AVATAR, buildWidth } from "@/lib/office/avatar";
+import { appearanceFor } from "@/lib/office/appearance";
 import { DEPARTMENTS, desksFor, OFFICE_BOUNDS } from "@/lib/office/floor-plan";
 import { ROLE_FOR_KIND } from "@/lib/services/orchestrator";
 import { TASK_KINDS } from "@/lib/services/task-service";
@@ -62,12 +63,96 @@ describe("digital human avatars", () => {
     expect(buildWidth("slim")).toBeLessThan(buildWidth("average"));
     expect(buildWidth("average")).toBeLessThan(buildWidth("broad"));
   });
+
+  it("reads the Saudi garment fields", () => {
+    const avatar = parseAvatar(
+      JSON.stringify({
+        garment: "abaya",
+        headwear: "none",
+        openAbaya: true,
+        innerGarment: "#123123",
+      }),
+    );
+
+    expect(avatar.garment).toBe("abaya");
+    expect(avatar.headwear).toBe("none");
+    expect(avatar.openAbaya).toBe(true);
+    expect(avatar.innerGarment).toBe("#123123");
+  });
+
+  it("rejects an unknown garment and head covering", () => {
+    const avatar = parseAvatar(
+      JSON.stringify({ garment: "spacesuit", headwear: "helmet" }),
+    );
+    expect(avatar.garment).toBe(DEFAULT_AVATAR.garment);
+    expect(avatar.headwear).toBe(DEFAULT_AVATAR.headwear);
+  });
+});
+
+describe("the office appearance", () => {
+  it("dresses an employee in a thobe with a head covering", () => {
+    const appearance = appearanceFor("emp-ceo", JSON.stringify({ hairStyle: "short" }));
+
+    expect(appearance.garment).toBe("thobe");
+    expect(["shemagh", "ghutra"]).toContain(appearance.headwear);
+  });
+
+  it("dresses an employee with long hair in an abaya", () => {
+    const appearance = appearanceFor("emp-x", JSON.stringify({ hairStyle: "long" }));
+
+    expect(appearance.garment).toBe("abaya");
+    expect(appearance.headwear).toBe("none");
+  });
+
+  it("keeps the employee's own skin tone, height and build", () => {
+    const appearance = appearanceFor(
+      "emp-x",
+      JSON.stringify({ skin: "#abcdef", height: 1.91, build: "broad", glasses: true }),
+    );
+
+    expect(appearance.skin).toBe("#abcdef");
+    expect(appearance.height).toBe(1.91);
+    expect(appearance.build).toBe("broad");
+    expect(appearance.glasses).toBe(true);
+  });
+
+  it("gives the same employee the same appearance every time", () => {
+    const avatar = JSON.stringify({ hairStyle: "short" });
+
+    expect(appearanceFor("emp-ceo", avatar)).toEqual(appearanceFor("emp-ceo", avatar));
+  });
+
+  it("gives different employees different clothing", () => {
+    const avatar = JSON.stringify({ hairStyle: "short" });
+
+    const appearances = ["emp-a", "emp-b", "emp-c", "emp-d", "emp-e"].map((id) =>
+      appearanceFor(id, avatar),
+    );
+    const colours = new Set(appearances.map((appearance) => appearance.garmentColour));
+
+    expect(colours.size).toBeGreaterThan(1);
+  });
+
+  it("never produces a glowing or neon garment colour", () => {
+    const avatar = JSON.stringify({ hairStyle: "short" });
+
+    for (const id of ["emp-a", "emp-b", "emp-c", "emp-d", "emp-e", "emp-f", "emp-g"]) {
+      const colour = appearanceFor(id, avatar).garmentColour;
+
+      // A neon colour would have a saturated blue or green channel far above
+      // its red channel. These are all warm, muted neutrals.
+      expect(colour).toMatch(/^#[0-9a-f]{6}$/i);
+      const r = parseInt(colour.slice(1, 3), 16);
+      const b = parseInt(colour.slice(5, 7), 16);
+      expect(Math.abs(r - b)).toBeLessThan(90);
+    }
+  });
 });
 
 describe("the office floor plan", () => {
-  it("defines all nine areas", () => {
-    expect(DEPARTMENTS).toHaveLength(9);
-    expect(new Set(DEPARTMENTS.map((department) => department.id)).size).toBe(9);
+  it("defines all eleven areas", () => {
+    expect(DEPARTMENTS).toHaveLength(11);
+    expect(new Set(DEPARTMENTS.map((department) => department.id)).size).toBe(11);
   });
 
   it("gives every area a label in English and Arabic", () => {
@@ -95,16 +180,40 @@ describe("the office floor plan", () => {
     expect(new Set(roles).size).toBe(roles.length);
   });
 
+  it("has an area for every employee role in the company", () => {
+    const roles = DEPARTMENTS.map((department) => department.role).filter(Boolean) as string[];
+
+    for (const role of [
+      "ceo",
+      "customer_operations",
+      "supplier_research",
+      "purchasing",
+      "digital_delivery",
+      "quality_assurance",
+      "finance",
+    ]) {
+      expect(roles).toContain(role);
+    }
+  });
+
   it("puts the CEO alone in the executive office", () => {
     const executive = DEPARTMENTS.find((department) => department.id === "executive");
     expect(executive?.role).toBe("ceo");
     expect(desksFor(executive!)).toHaveLength(1);
   });
 
-  it("gives every other department at least two desks", () => {
+  it("gives every employee workspace exactly one desk", () => {
+    const workspaces = DEPARTMENTS.filter((department) => department.kind === "workspace");
+    expect(workspaces).toHaveLength(7);
+    for (const department of workspaces) {
+      expect(desksFor(department)).toHaveLength(1);
+    }
+  });
+
+  it("keeps computer desks out of the shared rooms", () => {
     for (const department of DEPARTMENTS) {
-      if (department.id === "executive" || department.id === "conference") continue;
-      expect(desksFor(department).length).toBeGreaterThanOrEqual(2);
+      if (department.kind === "workspace") continue;
+      expect(desksFor(department)).toHaveLength(0);
     }
   });
 
@@ -113,6 +222,19 @@ describe("the office floor plan", () => {
       for (const desk of desksFor(department)) {
         expect(Math.abs(desk.x - department.x)).toBeLessThanOrEqual(department.width / 2);
         expect(Math.abs(desk.z - department.z)).toBeLessThanOrEqual(department.depth / 2);
+      }
+    }
+  });
+
+  it("does not overlap any two areas", () => {
+    for (let i = 0; i < DEPARTMENTS.length; i += 1) {
+      for (let j = i + 1; j < DEPARTMENTS.length; j += 1) {
+        const a = DEPARTMENTS[i];
+        const b = DEPARTMENTS[j];
+        const overlapsX = Math.abs(a.x - b.x) < (a.width + b.width) / 2;
+        const overlapsZ = Math.abs(a.z - b.z) < (a.depth + b.depth) / 2;
+
+        expect(overlapsX && overlapsZ).toBe(false);
       }
     }
   });

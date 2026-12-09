@@ -29,7 +29,7 @@ function integration(
 }
 
 export const appConfig = {
-  companyName: "NEXUS AI CORPORATION",
+  companyName: "NAX AI AGENT COMPANY",
   localUrl: "http://localhost:3000",
   administratorEmail: "n.wwe5566@gmail.com",
   defaultLocale: "en" as const,

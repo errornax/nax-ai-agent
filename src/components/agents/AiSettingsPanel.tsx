@@ -8,6 +8,8 @@ import { Select } from "@/components/ui/Select";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useToast } from "@/components/ui/Toast";
 import { useAdminFetch } from "@/components/providers/useAdminFetch";
+import { useFormat } from "@/components/providers/useFormat";
+import { useTranslation } from "@/components/providers/I18nProvider";
 
 interface AiSettingsView {
   provider: string;
@@ -46,6 +48,8 @@ const MODEL_OPTIONS = [
 export function AiSettingsPanel({ settings }: { settings: AiSettingsView }) {
   const router = useRouter();
   const { push } = useToast();
+  const format = useFormat();
+  const t = useTranslation();
   const adminFetch = useAdminFetch();
 
   const [provider, setProvider] = useState(settings.provider);
@@ -81,17 +85,17 @@ export function AiSettingsPanel({ settings }: { settings: AiSettingsView }) {
       if (!response.ok) {
         push({
           tone: "error",
-          title: "The settings were not saved",
-          description: payload.error ?? "Please try again.",
+          title: t("ai.notSaved"),
+          description: format.apiError(payload.error) ?? t("toast.tryAgain"),
         });
         return;
       }
 
       setApiKey("");
-      push({ tone: "success", title: "The AI settings were saved" });
+      push({ tone: "success", title: t("ai.saved") });
       router.refresh();
     } catch {
-      push({ tone: "error", title: "Could not reach the server" });
+      push({ tone: "error", title: t("approval.offline") });
     } finally {
       setSaving(false);
     }
@@ -102,33 +106,35 @@ export function AiSettingsPanel({ settings }: { settings: AiSettingsView }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">
-            AI model configuration
+            {t("settings.aiTitle")}
           </h2>
-          <p className="mt-0.5 text-xs text-[var(--nx-text-muted)]">
-            The key is stored on the server and is never sent to the browser.
-          </p>
+          <p className="mt-0.5 text-xs text-[var(--nx-text-muted)]">{t("settings.aiStored")}</p>
         </div>
         <StatusBadge tone={settings.demoMode ? "warning" : "success"} dot>
-          {settings.demoMode ? "DEMO MODE" : "Live model"}
+          {settings.demoMode ? t("settings.demo") : t("settings.live")}
         </StatusBadge>
       </div>
 
       <div className="mt-5 grid gap-4 md:grid-cols-2">
         <div>
           <label className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]">
-            Provider
+            {t("ai.provider")}
           </label>
           <Select
             value={provider}
             onChange={(event) => setProvider(event.target.value)}
-            options={PROVIDER_OPTIONS}
+            options={PROVIDER_OPTIONS.map((option) =>
+              option.value === "openai_compatible"
+                ? { ...option, label: t("ai.provider.openaiCompatible") }
+                : option,
+            )}
             className="mt-1.5"
           />
         </div>
 
         <div>
           <label className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]">
-            Model
+            {t("ai.model")}
           </label>
           <Select
             value={model}
@@ -143,7 +149,7 @@ export function AiSettingsPanel({ settings }: { settings: AiSettingsView }) {
             htmlFor="ai-api-key"
             className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
           >
-            API key
+            {t("ai.apiKey")}
           </label>
           <Input
             id="ai-api-key"
@@ -153,13 +159,13 @@ export function AiSettingsPanel({ settings }: { settings: AiSettingsView }) {
             onChange={(event) => setApiKey(event.target.value)}
             placeholder={
               settings.hasApiKey
-                ? `Stored — ending in ${settings.apiKeySuffix}. Leave blank to keep.`
-                : "Not set"
+                ? t("ai.keyStored", { suffix: settings.apiKeySuffix ?? "" })
+                : t("ai.notSet")
             }
             className="mt-1.5"
           />
           <p className="mt-1 text-[0.6875rem] text-[var(--nx-text-subtle)]">
-            Stored on the server only. The browser never receives it back.
+            {t("ai.keyHint")}
           </p>
         </div>
 
@@ -168,7 +174,7 @@ export function AiSettingsPanel({ settings }: { settings: AiSettingsView }) {
             htmlFor="ai-base-url"
             className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
           >
-            Base URL
+            {t("ai.baseUrl")}
           </label>
           <Input
             id="ai-base-url"
@@ -185,7 +191,7 @@ export function AiSettingsPanel({ settings }: { settings: AiSettingsView }) {
             htmlFor="ai-temperature"
             className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
           >
-            Temperature
+            {t("ai.temperature")}
           </label>
           <Input
             id="ai-temperature"
@@ -204,7 +210,7 @@ export function AiSettingsPanel({ settings }: { settings: AiSettingsView }) {
             htmlFor="ai-max-tokens"
             className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
           >
-            Maximum tokens
+            {t("ai.maxTokens")}
           </label>
           <Input
             id="ai-max-tokens"
@@ -229,12 +235,9 @@ export function AiSettingsPanel({ settings }: { settings: AiSettingsView }) {
           />
           <span>
             <span className="block text-[0.8125rem] text-[var(--nx-text)]">
-              DEMO MODE
+              {t("settings.demo")}
             </span>
-            <span className="block text-xs text-[var(--nx-text-muted)]">
-              The agents run on the deterministic local reasoner and never call a model. Turn
-              this off to use the configured provider.
-            </span>
+            <span className="block text-xs text-[var(--nx-text-muted)]">{t("settings.demoHint")}</span>
           </span>
         </label>
 
@@ -247,11 +250,10 @@ export function AiSettingsPanel({ settings }: { settings: AiSettingsView }) {
           />
           <span>
             <span className="block text-[0.8125rem] text-[var(--nx-text)]">
-              Enable the orchestrator
+              {t("ai.orchestrator")}
             </span>
             <span className="block text-xs text-[var(--nx-text-muted)]">
-              The orchestrator dispatches queued tasks to the right employee. It never approves a
-              payment, authorises a purchase or releases a delivery.
+              {t("ai.orchestratorHint")}
             </span>
           </span>
         </label>
@@ -259,7 +261,7 @@ export function AiSettingsPanel({ settings }: { settings: AiSettingsView }) {
 
       <div className="mt-5 flex justify-end">
         <Button type="button" variant="primary" loading={saving} onClick={save}>
-          Save AI settings
+          {t("ai.save")}
         </Button>
       </div>
     </section>

@@ -1,4 +1,6 @@
 import { EmptyState } from "@/components/ui/EmptyState";
+import { formatDateTime } from "@/lib/i18n/format";
+import { getCopy } from "@/lib/i18n/copy";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 
 interface MessageRow {
@@ -19,13 +21,14 @@ interface MessageRow {
  * an agent, and every message is timestamped. An empty log is shown as an
  * empty log — it is never filled with simulated chatter.
  */
-export function AgentMessageFeed({ messages }: { messages: MessageRow[] }) {
+export async function AgentMessageFeed({ messages }: { messages: MessageRow[] }) {
+  const { locale, t } = await getCopy();
   if (messages.length === 0) {
     return (
       <section className="nx-panel">
         <EmptyState
-          title="No messages yet"
-          description="The agents' conversations will appear here. Nothing is shown until it has actually been sent."
+          title={t("empty.messages.title")}
+          description={t("empty.messages.description")}
         />
       </section>
     );
@@ -35,10 +38,10 @@ export function AgentMessageFeed({ messages }: { messages: MessageRow[] }) {
     <section className="nx-panel overflow-hidden">
       <div className="border-b border-[var(--nx-border)] px-4 py-3">
         <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">
-          Agent messages
+          {t("messages.heading")}
         </h2>
         <p className="mt-0.5 text-[0.6875rem] text-[var(--nx-text-subtle)]">
-          The complete record. Every message was actually sent by the named agent.
+          {t("messages.record")}
         </p>
       </div>
 
@@ -59,7 +62,7 @@ export function AgentMessageFeed({ messages }: { messages: MessageRow[] }) {
                 </span>
               )}
               <span className="ms-auto text-[0.625rem] tabular-nums text-[var(--nx-text-subtle)]">
-                {new Date(message.createdAt).toLocaleString()}
+                {formatDateTime(locale, message.createdAt)}
               </span>
             </div>
             <p className="mt-1.5 whitespace-pre-wrap text-[0.8125rem] leading-relaxed text-[var(--nx-text-secondary)]">

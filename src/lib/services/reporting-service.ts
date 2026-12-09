@@ -11,8 +11,26 @@
  * financial number must be traceable to its source transaction").
  */
 
+import {
+  addMoney,
+  compareMoney,
+  moneyIsZero,
+  moneyString,
+  mulMoney,
+  subMoney,
+  sumMoney,
+  type MoneyLike,
+} from "@/lib/money";
 import { prisma } from "@/lib/prisma";
+import { writeAuditLog } from "@/lib/audit";
+import { withOrderWriteLock, type OrderTx } from "@/lib/services/order-write-lock";
 import { RECEIVED_PAYMENT_STATUSES, PENDING_PAYMENT_STATUSES } from "@/lib/workflow/payment-verification";
+import {
+  assessProfit,
+  orderRevenueClass,
+  recordedCostForUnits,
+  type CostRecordStatus,
+} from "@/lib/workflow/realized-revenue";
 
 export interface DateRange {
   from: Date;
@@ -21,19 +39,32 @@ export interface DateRange {
 
 export interface FinancialSummary {
   /** The sum of the payments that have been received and verified. */
-  totalSales: number;
+  totalSales: string;
   /** The subset of totalSales that carries an administrator approval. */
-  verifiedPayments: number;
+  verifiedPayments: string;
   /** Money that has been reported but not yet verified. */
-  pendingPayments: number;
+  pendingPayments: string;
   /** The cost of purchases that have actually been executed. */
-  supplierExpenses: number;
+  supplierExpenses: string;
   /** Fees recorded against orders. */
-  fees: number;
-  /** totalSales - supplierExpenses - fees. */
-  netProfit: number;
-  /** totalSales - supplierExpenses. */
-  grossProfit: number;
+  fees: string;
+  /**
+   * Administrator-approved payments on orders that are not cancelled or rejected.
+   * Unpaid, cancelled and rejected orders stay out of this figure.
+   */
+  realizedRevenue: string;
+  /** Realized revenue whose products have no executed supplier purchase. */
+  unknownCostRevenue: string;
+  /** RECORDED when every realized sale has a supplier purchase. */
+  costStatus: CostRecordStatus;
+  /**
+   * Realized revenue of costed sales, minus supplier expenses and fees.
+   * Null when any realized sale has NOT_RECORDED cost, so unknown cost is
+   * never subtracted as zero.
+   */
+  netProfit: string | null;
+  /** Realized revenue of costed sales minus supplier expenses. Null for the same reason as netProfit. */
+  grossProfit: string | null;
   /** Orders that are neither delivered nor cancelled. */
   outstandingOrders: number;
   /** Orders in a failure state. */
@@ -75,16 +106,17 @@ export async function financialSummary(range: DateRange): Promise<FinancialSumma
     }),
   ]);
 
-  const totalSales = sum(payments.map((payment) => payment.amount));
-  const verifiedPayments = sum(
+  const totalSales = sumMoney(payments.map((payment) => payment.amount));
+  const verifiedPayments = sumMoney(
     payments
       .filter((payment) => payment.status === "ADMIN_APPROVED")
       .map((payment) => payment.amount),
   );
-  const supplierExpenses = sum(purchases.map((purchase) => purchase.amount));
-  const feeTotal = sum(fees.map((fee) => fee.amount));
+  const supplierExpenses = sumMoney(purchases.map((purchase) => purchase.amount));
+  const feeTotal = sumMoney(fees.map((fee) => fee.amount));
 
   const pendingPayments = await pendingPaymentTotal(range);
+  const realized = await realizedRevenueReport(range);
 
   const outstandingStatuses = [
     "NEW_ORDER",
@@ -123,15 +155,19 @@ export async function financialSummary(range: DateRange): Promise<FinancialSumma
 
   const failedOrders = orders.filter((order) => failedStatuses.includes(order.status)).length;
 
-  const grossProfit = round(totalSales - supplierExpenses);
-  const netProfit = round(grossProfit - feeTotal);
+  const grossProfit =
+    realized.costStatus === "RECORDED" ? subMoney(realized.realizedRevenue, supplierExpenses) : null;
+  const netProfit = grossProfit == null ? null : subMoney(grossProfit, feeTotal);
 
   return {
-    totalSales: round(totalSales),
-    verifiedPayments: round(verifiedPayments),
-    pendingPayments: round(pendingPayments),
-    supplierExpenses: round(supplierExpenses),
-    fees: round(feeTotal),
+    totalSales,
+    verifiedPayments,
+    pendingPayments,
+    supplierExpenses,
+    fees: feeTotal,
+    realizedRevenue: realized.realizedRevenue,
+    unknownCostRevenue: realized.unknownCostRevenue,
+    costStatus: realized.costStatus,
     grossProfit,
     netProfit,
     outstandingOrders,
@@ -144,7 +180,7 @@ export async function financialSummary(range: DateRange): Promise<FinancialSumma
 /**
  * Money that has been reported but has not yet been verified.
  */
-export async function pendingPaymentTotal(range: DateRange): Promise<number> {
+export async function pendingPaymentTotal(range: DateRange): Promise<string> {
   const payments = await prisma.payment.findMany({
     where: {
       createdAt: { gte: range.from, lte: range.to },
@@ -153,7 +189,73 @@ export async function pendingPaymentTotal(range: DateRange): Promise<number> {
     select: { amount: true },
   });
 
-  return sum(payments.map((payment) => payment.amount));
+  return sumMoney(payments.map((payment) => payment.amount));
+}
+
+/**
+ * Approved payments split by whether a supplier purchase exists.
+ *
+ * Cancelled and rejected orders are omitted. A sale with no executed
+ * purchase stays in unknownCostRevenue and does not become profit.
+ */
+async function realizedRevenueReport(range: DateRange): Promise<{
+  realizedRevenue: string;
+  unknownCostRevenue: string;
+  costStatus: CostRecordStatus;
+}> {
+  const payments = await prisma.payment.findMany({
+    where: {
+      createdAt: { gte: range.from, lte: range.to },
+      status: { in: ["ADMIN_APPROVED", "PAYMENT_VERIFIED", "AWAITING_ADMIN_APPROVAL"] },
+    },
+    select: {
+      amount: true,
+      status: true,
+      order: {
+        select: {
+          status: true,
+          items: { select: { productId: true } },
+        },
+      },
+    },
+  });
+
+  const productIds = [
+    ...new Set(
+      payments.flatMap((payment) => payment.order.items.map((item) => item.productId).filter(Boolean)),
+    ),
+  ];
+  const purchases =
+    productIds.length === 0
+      ? []
+      : await prisma.purchase.findMany({
+          where: {
+            productId: { in: productIds },
+            status: { in: ["executed", "completed", "confirmed"] },
+          },
+          select: { productId: true },
+        });
+  const costedProducts = new Set(
+    purchases.map((purchase) => purchase.productId).filter((id): id is string => id != null),
+  );
+
+  let realizedRevenue = "0.00";
+  let unknownCostRevenue = "0.00";
+  for (const payment of payments) {
+    if (orderRevenueClass({ orderStatus: payment.order.status, paymentStatus: payment.status }) !== "realized") {
+      continue;
+    }
+    realizedRevenue = addMoney(realizedRevenue, payment.amount);
+    const ids = payment.order.items.map((item) => item.productId);
+    const costed = ids.length > 0 && ids.every((id) => costedProducts.has(id));
+    if (!costed) unknownCostRevenue = addMoney(unknownCostRevenue, payment.amount);
+  }
+
+  return {
+    realizedRevenue,
+    unknownCostRevenue,
+    costStatus: moneyIsZero(unknownCostRevenue) ? "RECORDED" : "NOT_RECORDED",
+  };
 }
 
 /**
@@ -164,9 +266,11 @@ export interface RevenueBucket {
   period: string;
   /** The human label for the period. */
   label: string;
-  revenue: number;
-  cost: number;
-  profit: number;
+  revenue: string;
+  cost: string;
+  /** Null when this period has revenue and no supplier purchase was recorded. */
+  profit: string | null;
+  costStatus: CostRecordStatus;
   orderCount: number;
 }
 
@@ -198,6 +302,7 @@ export async function revenueByPeriod(
   ]);
 
   const buckets = new Map<string, RevenueBucket>();
+  const recordedCost = new Set<string>();
 
   function bucketKey(date: Date): { key: string; label: string } {
     if (period === "daily") {
@@ -229,18 +334,29 @@ export async function revenueByPeriod(
     const existing = buckets.get(key);
     if (existing) return existing;
 
-    const created: RevenueBucket = { period: key, label, revenue: 0, cost: 0, profit: 0, orderCount: 0 };
+    const created: RevenueBucket = {
+      period: key,
+      label,
+      revenue: "0.00",
+      cost: "0.00",
+      profit: null,
+      costStatus: "RECORDED",
+      orderCount: 0,
+    };
     buckets.set(key, created);
     return created;
   }
 
   for (const payment of payments) {
-    ensureBucket(payment.createdAt).revenue += payment.amount;
+    const bucket = ensureBucket(payment.createdAt);
+    bucket.revenue = addMoney(bucket.revenue, payment.amount);
   }
 
   for (const purchase of purchases) {
     if (purchase.executedAt) {
-      ensureBucket(purchase.executedAt).cost += purchase.amount;
+      const bucket = ensureBucket(purchase.executedAt);
+      recordedCost.add(bucket.period);
+      bucket.cost = addMoney(bucket.cost, purchase.amount);
     }
   }
 
@@ -248,80 +364,125 @@ export async function revenueByPeriod(
     ensureBucket(order.createdAt).orderCount += 1;
   }
 
-  const result = [...buckets.values()].map((bucket) => ({
-    ...bucket,
-    revenue: round(bucket.revenue),
-    cost: round(bucket.cost),
-    profit: round(bucket.revenue - bucket.cost),
-  }));
+  const result = [...buckets.values()].map((bucket) => {
+    const known = moneyIsZero(bucket.revenue) || recordedCost.has(bucket.period);
+    return {
+      ...bucket,
+      costStatus: known ? ("RECORDED" as const) : ("NOT_RECORDED" as const),
+      profit: known ? subMoney(bucket.revenue, bucket.cost) : null,
+    };
+  });
 
   return result.sort((a, b) => a.period.localeCompare(b.period));
+}
+
+export interface ProductProfitRow {
+  productId: string;
+  name: string;
+  sku: string;
+  /** Administrator-approved sales only. */
+  revenue: string;
+  pendingAmount: string;
+  units: number;
+  costStatus: CostRecordStatus;
+  cost: string | null;
+  profit: string | null;
+  marginPercent: string | null;
 }
 
 /**
  * Profitability per product.
  *
- * The cost is taken from the executed purchase for that product, so a
- * product that has never been purchased shows no cost.
+ * Revenue is realized only after administrator approval. A product with no
+ * executed purchase is NOT_RECORDED: its profit and margin stay null.
  */
-export async function productProfitability(range: DateRange) {
+export async function productProfitability(range: DateRange): Promise<ProductProfitRow[]> {
   const orderItems = await prisma.orderItem.findMany({
     where: { order: { createdAt: { gte: range.from, lte: range.to } } },
     include: {
-      order: { select: { id: true, status: true } },
+      order: {
+        select: {
+          id: true,
+          status: true,
+          payments: { select: { status: true } },
+        },
+      },
       product: { select: { id: true, name: true, sku: true } },
     },
   });
 
-  const purchases = await prisma.purchase.findMany({
-    where: { executedAt: { gte: range.from, lte: range.to } },
-    select: { productId: true, amount: true, quantity: true },
-  });
-
-  const costByProduct = new Map<string, number>();
+  const productIds = [
+    ...new Set(orderItems.map((item) => item.product?.id).filter((id): id is string => id != null)),
+  ];
+  const purchases =
+    productIds.length === 0
+      ? []
+      : await prisma.purchase.findMany({
+          where: {
+            productId: { in: productIds },
+            status: { in: ["executed", "completed", "confirmed"] },
+          },
+          select: { productId: true, amount: true, quantity: true },
+        });
+  const purchasesByProduct = new Map<string, Array<{ amount: string; quantity: number }>>();
   for (const purchase of purchases) {
     if (!purchase.productId) continue;
-    const perUnit = purchase.quantity > 0 ? purchase.amount / purchase.quantity : purchase.amount;
-    costByProduct.set(
-      purchase.productId,
-      (costByProduct.get(purchase.productId) ?? 0) + perUnit,
-    );
+    const list = purchasesByProduct.get(purchase.productId) ?? [];
+    list.push({ amount: moneyString(purchase.amount), quantity: purchase.quantity });
+    purchasesByProduct.set(purchase.productId, list);
   }
 
   const byProduct = new Map<
     string,
-    { productId: string; name: string; sku: string; revenue: number; cost: number; units: number }
+    { productId: string; name: string; sku: string; revenue: string; pendingAmount: string; units: number }
   >();
 
   for (const item of orderItems) {
     if (!item.product) continue;
+    const paymentStatus =
+      item.order.payments.find((payment) => payment.status === "ADMIN_APPROVED")?.status ??
+      item.order.payments[0]?.status ??
+      null;
+    const classification = orderRevenueClass({
+      orderStatus: item.order.status,
+      paymentStatus,
+    });
+    if (classification === "excluded") continue;
 
     const entry = byProduct.get(item.product.id) ?? {
       productId: item.product.id,
       name: item.product.name,
       sku: item.product.sku,
-      revenue: 0,
-      cost: 0,
+      revenue: "0.00",
+      pendingAmount: "0.00",
       units: 0,
     };
-
-    entry.revenue += item.unitPrice * item.quantity;
-    entry.units += item.quantity;
-    entry.cost += (costByProduct.get(item.product.id) ?? 0) * item.quantity;
-
+    const line = mulMoney(item.unitPrice, item.quantity);
+    if (classification === "realized") {
+      entry.revenue = addMoney(entry.revenue, line);
+      entry.units += item.quantity;
+    } else {
+      entry.pendingAmount = addMoney(entry.pendingAmount, line);
+    }
     byProduct.set(item.product.id, entry);
   }
 
   return [...byProduct.values()]
-    .map((entry) => ({
-      ...entry,
-      revenue: round(entry.revenue),
-      cost: round(entry.cost),
-      profit: round(entry.revenue - entry.cost),
-      marginPercent:
-        entry.revenue === 0 ? 0 : round(((entry.revenue - entry.cost) / entry.revenue) * 100),
-    }))
-    .sort((a, b) => b.revenue - a.revenue);
+    .map((entry) => {
+      const assessed = assessProfit({
+        realizedRevenue: entry.revenue,
+        pendingAmount: entry.pendingAmount,
+        recordedCost: recordedCostForUnits(purchasesByProduct.get(entry.productId) ?? [], entry.units),
+      });
+      return {
+        ...entry,
+        costStatus: assessed.costStatus,
+        cost: assessed.cost,
+        profit: assessed.profit,
+        marginPercent: assessed.marginPercent,
+      };
+    })
+    .sort((a, b) => compareMoney(b.revenue, a.revenue));
 }
 
 /**
@@ -333,52 +494,81 @@ export async function supplierProfitability(range: DateRange) {
     include: { supplier: { select: { id: true, name: true } } },
   });
 
-  const revenueBySupplier = new Map<string, number>();
+  const revenueBySupplier = new Map<string, string>();
 
   const orderItems = await prisma.orderItem.findMany({
     where: { order: { createdAt: { gte: range.from, lte: range.to } } },
-    include: { product: { select: { supplierId: true } } },
+    include: {
+      order: { select: { status: true, payments: { select: { status: true } } } },
+      product: { select: { supplierId: true, supplier: { select: { name: true } } } },
+    },
   });
 
+  const supplierNames = new Map<string, string>();
   for (const item of orderItems) {
     if (!item.product) continue;
+    supplierNames.set(item.product.supplierId, item.product.supplier.name);
+    const paymentStatus =
+      item.order.payments.find((payment) => payment.status === "ADMIN_APPROVED")?.status ??
+      item.order.payments[0]?.status ??
+      null;
+    if (orderRevenueClass({ orderStatus: item.order.status, paymentStatus }) !== "realized") continue;
     revenueBySupplier.set(
       item.product.supplierId,
-      (revenueBySupplier.get(item.product.supplierId) ?? 0) + item.unitPrice * item.quantity,
+      addMoney(
+        revenueBySupplier.get(item.product.supplierId) ?? "0.00",
+        mulMoney(item.unitPrice, item.quantity),
+      ),
     );
   }
 
   const bySupplier = new Map<
     string,
-    { supplierId: string; name: string; revenue: number; cost: number; purchases: number }
+    { supplierId: string; name: string; revenue: string; cost: string; purchases: number }
   >();
+
+  for (const [supplierId, revenue] of revenueBySupplier) {
+    if (bySupplier.has(supplierId)) continue;
+    bySupplier.set(supplierId, {
+      supplierId,
+      name: supplierNames.get(supplierId) ?? "",
+      revenue,
+      cost: "0.00",
+      purchases: 0,
+    });
+  }
 
   for (const purchase of purchases) {
     const entry = bySupplier.get(purchase.supplier.id) ?? {
       supplierId: purchase.supplier.id,
       name: purchase.supplier.name,
-      revenue: 0,
-      cost: 0,
+      revenue: "0.00",
+      cost: "0.00",
       purchases: 0,
     };
-
-    entry.cost += purchase.amount;
+    entry.name = purchase.supplier.name;
+    entry.cost = addMoney(entry.cost, purchase.amount);
     entry.purchases += 1;
-    entry.revenue = revenueBySupplier.get(purchase.supplier.id) ?? 0;
-
+    entry.revenue = revenueBySupplier.get(purchase.supplier.id) ?? entry.revenue;
     bySupplier.set(purchase.supplier.id, entry);
   }
 
   return [...bySupplier.values()]
-    .map((entry) => ({
-      ...entry,
-      revenue: round(entry.revenue),
-      cost: round(entry.cost),
-      profit: round(entry.revenue - entry.cost),
-      marginPercent:
-        entry.revenue === 0 ? 0 : round(((entry.revenue - entry.cost) / entry.revenue) * 100),
-    }))
-    .sort((a, b) => b.revenue - a.revenue);
+    .map((entry) => {
+      const assessed = assessProfit({
+        realizedRevenue: entry.revenue,
+        pendingAmount: "0.00",
+        recordedCost: entry.purchases > 0 ? entry.cost : null,
+      });
+      return {
+        ...entry,
+        cost: assessed.cost,
+        costStatus: assessed.costStatus,
+        profit: assessed.profit,
+        marginPercent: assessed.marginPercent,
+      };
+    })
+    .sort((a, b) => compareMoney(b.revenue, a.revenue));
 }
 
 /**
@@ -432,7 +622,7 @@ export async function orderConversion(range: DateRange) {
     cancelled,
     conversionRate,
     deliveryRate,
-    orderValue: round(sum(orders.map((order) => order.totalAmount))),
+    orderValue: sumMoney(orders.map((order) => order.totalAmount)),
   };
 }
 
@@ -548,26 +738,92 @@ export async function unmatchedPayments() {
  * Post a ledger entry for a financial event.
  *
  * Every entry is attributable to the order it belongs to, so the ledger can
- * always be traced back to the transactions behind it.
+ * always be traced back to the transactions behind it. The order row lock
+ * serialises the check and the insert. An existing row with the same order,
+ * account, direction, amount, currency and memo is the same event. A
+ * different amount or memo is a different event. There is no database unique
+ * constraint, and memo text is not treated as a key that can merge events
+ * which merely share wording when their other fields differ.
  */
-export async function postLedgerEntry(input: {
-  orderId: string | null;
-  account: string;
-  direction: "debit" | "credit";
-  amount: number;
-  currency?: string;
-  memo?: string | null;
-}): Promise<void> {
-  await prisma.ledgerEntry.create({
+export async function postLedgerEntry(
+  input: {
+    orderId: string | null;
+    account: string;
+    direction: "debit" | "credit";
+    amount: MoneyLike;
+    currency?: string;
+    memo?: string | null;
+  },
+  tx?: OrderTx,
+): Promise<void> {
+  if (!input.orderId) {
+    throw new Error(
+      "A ledger entry must name an order. An entry without an order cannot be serialised safely.",
+    );
+  }
+
+  const orderId = input.orderId;
+  const write = (db: OrderTx) => writeLedgerEntry(db, { ...input, orderId });
+  if (tx) {
+    await write(tx);
+    return;
+  }
+  await withOrderWriteLock(orderId, write);
+}
+
+async function writeLedgerEntry(
+  tx: OrderTx,
+  input: {
+    orderId: string;
+    account: string;
+    direction: "debit" | "credit";
+    amount: MoneyLike;
+    currency?: string;
+    memo?: string | null;
+  },
+): Promise<void> {
+  const amount = moneyString(input.amount);
+  const currency = input.currency ?? "SAR";
+  const memo = input.memo ?? null;
+  const existing = await tx.ledgerEntry.findFirst({
+    where: {
+      orderId: input.orderId,
+      account: input.account,
+      direction: input.direction,
+      amount,
+      currency,
+      memo,
+    },
+  });
+  if (existing) return;
+
+  const entry = await tx.ledgerEntry.create({
     data: {
       orderId: input.orderId,
       account: input.account,
       direction: input.direction,
-      amount: round(input.amount),
-      currency: input.currency ?? "SAR",
-      memo: input.memo ?? null,
+      amount,
+      currency,
+      memo,
     },
   });
+
+  await writeAuditLog(
+    {
+      entityType: "LedgerEntry",
+      entityId: entry.id,
+      orderId: input.orderId,
+      action: "ledger.posted",
+      detail: {
+        account: input.account,
+        direction: input.direction,
+        amount,
+        currency,
+        memo,
+      },
+    },
+    tx,
+  );
 }
 
 /**
@@ -578,10 +834,6 @@ export async function orderLedger(orderId: string) {
     where: { orderId },
     orderBy: { createdAt: "desc" },
   });
-}
-
-function sum(values: number[]): number {
-  return values.reduce((total, value) => total + value, 0);
 }
 
 function round(value: number): number {

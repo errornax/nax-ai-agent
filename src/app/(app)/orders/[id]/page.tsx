@@ -1,15 +1,30 @@
 import Link from "next/link";
+import { mulMoney } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/modules/auth/guards";
+import { employeeDisplayName } from "@/lib/employees/display-name";
+import { formatDate, formatDateTime, formatMoney } from "@/lib/i18n/format";
+import { getCopy } from "@/lib/i18n/copy";
+import {
+  approvalStageLabel,
+  customerStatusLabel,
+  orderStatusLabel,
+  recordStatusLabel,
+} from "@/lib/i18n/labels";
+import { requirePermission } from "@/modules/auth/guards";
 import { readOrderAuditHistory } from "@/lib/audit";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { OrderTimeline } from "@/components/orders/OrderTimeline";
 import { OrderNoteForm } from "@/components/orders/OrderNoteForm";
+import { PaymentProof } from "@/components/orders/PaymentProof";
+import { SubscriptionDesk } from "@/components/orders/SubscriptionDesk";
+import { isPlanSku } from "@/lib/workflow/subscription-sale";
+import { roleMaySeeActivationCode } from "@/lib/workflow/sale-access";
+import { subscriptionStageOf } from "@/lib/services/subscription-handoff";
+import { isStoredReceiptPointer } from "@/lib/receipts/store";
 import {
   HAPPY_PATH,
-  STATUS_LABELS,
   isFailureStatus,
   type OrderStatus,
 } from "@/lib/workflow/order-state-machine";
@@ -34,7 +49,9 @@ export default async function OrderDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  await requireSession();
+  const viewer = await requirePermission("orders.view");
+  const canViewActivation = roleMaySeeActivationCode(viewer.permissions);
+  const { locale, t } = await getCopy();
 
   const { id } = await params;
 
@@ -42,9 +59,10 @@ export default async function OrderDetailPage({
     where: { id },
     include: {
       customer: true,
-      items: true,
-      payments: true,
-      approvals: { include: { actor: { select: { name: true } } } },
+      items: { include: { product: { select: { sku: true } } } },
+      payments: { include: { transferAccount: true } },
+      handoff: true,
+      approvals: { include: { actor: { select: { name: true, role: true } } } },
       purchase: { include: { supplier: true } },
       inspections: true,
       codes: true,
@@ -55,11 +73,11 @@ export default async function OrderDetailPage({
   if (!order) {
     return (
       <div>
-        <PageHeader title="Order not found" breadcrumbs={[{ label: "Orders", href: "/orders" }]} />
+        <PageHeader title={t("empty.orderMissing.title")} breadcrumbs={[{ label: t("nav.orders"), href: "/orders" }]} />
         <div className="nx-panel">
           <EmptyState
-            title="This order does not exist"
-            description="It may have been removed, or the link is incorrect."
+            title={t("empty.orderGone.title")}
+            description={t("empty.orderMissing.description")}
             action={
               <Link href="/orders" className="text-sm text-[var(--nx-accent)] hover:underline">
                 Back to orders
@@ -72,6 +90,18 @@ export default async function OrderDetailPage({
   }
 
   const audit = await readOrderAuditHistory(order.id);
+  const receipts = await prisma.paymentReceipt.findMany({
+    where: { orderId: order.id },
+    orderBy: { uploadedAt: "desc" },
+    select: {
+      id: true,
+      filename: true,
+      contentType: true,
+      sizeBytes: true,
+      uploadedAt: true,
+      storagePath: true,
+    },
+  });
   const status = order.status as OrderStatus;
 
   return (
@@ -79,40 +109,40 @@ export default async function OrderDetailPage({
       <PageHeader
         title={order.reference}
         description={`${order.customer.name} · ${order.customer.email}`}
-        breadcrumbs={[{ label: "Orders", href: "/orders" }, { label: order.reference }]}
+        breadcrumbs={[{ label: t("nav.orders"), href: "/orders" }, { label: order.reference }]}
         actions={
           <StatusBadge tone={orderTone(order.status)} dot>
-            {STATUS_LABELS[status] ?? order.status}
+            {orderStatusLabel(locale, status)}
           </StatusBadge>
         }
         meta={
           <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="nx-panel p-4">
-              <dt className="nx-eyebrow">Total</dt>
+              <dt className="nx-eyebrow">{t("common.total")}</dt>
               <dd className="mt-1.5 text-lg font-semibold tabular-nums text-[var(--nx-text)]">
-                {order.totalAmount.toFixed(2)} {order.currency}
+                {formatMoney(locale, order.totalAmount, order.currency)}
               </dd>
             </div>
             <div className="nx-panel p-4">
-              <dt className="nx-eyebrow">Expected payment</dt>
+              <dt className="nx-eyebrow">{t("common.expectedPayment")}</dt>
               <dd className="mt-1.5 text-lg font-semibold tabular-nums text-[var(--nx-text)]">
-                {(order.expectedAmount ?? order.totalAmount).toFixed(2)} {order.currency}
+                {formatMoney(locale, order.expectedAmount ?? order.totalAmount, order.currency)}
               </dd>
             </div>
             <div className="nx-panel p-4">
-              <dt className="nx-eyebrow">Payment method</dt>
+              <dt className="nx-eyebrow">{t("common.paymentMethod")}</dt>
               <dd className="mt-1.5 text-sm text-[var(--nx-text)]">
                 {order.payments[0]
                   ? order.payments[0].provider === "urpay"
-                    ? "urpay transfer"
-                    : "Al Rajhi Bank transfer"
+                    ? t("store.pay.urpay")
+                    : t("store.pay.alrajhi")
                   : "—"}
               </dd>
             </div>
             <div className="nx-panel p-4">
-              <dt className="nx-eyebrow">Placed</dt>
+              <dt className="nx-eyebrow">{t("common.placed")}</dt>
               <dd className="mt-1.5 text-sm text-[var(--nx-text)]">
-                {new Date(order.createdAt).toLocaleString()}
+                {formatDateTime(locale, order.createdAt)}
               </dd>
             </div>
           </dl>
@@ -124,7 +154,7 @@ export default async function OrderDetailPage({
           {/* Timeline */}
           <section className="nx-panel p-5">
             <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">
-              Activity timeline
+              {t("orders.activity")}
             </h2>
             <div className="mt-4">
               <OrderTimeline status={order.status} audit={audit} />
@@ -134,7 +164,7 @@ export default async function OrderDetailPage({
           {/* Products */}
           <section className="nx-panel overflow-hidden">
             <div className="border-b border-[var(--nx-border)] px-4 py-3">
-              <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">Products</h2>
+              <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">{t("common.products")}</h2>
             </div>
             <ul className="divide-y divide-[var(--nx-border-subtle)]">
               {order.items.map((item) => (
@@ -142,24 +172,75 @@ export default async function OrderDetailPage({
                   <div className="min-w-0">
                     <p className="text-sm text-[var(--nx-text)]">{item.name}</p>
                     <p className="mt-0.5 text-xs text-[var(--nx-text-muted)]">
-                      Quantity {item.quantity} · {item.unitPrice.toFixed(2)} {order.currency} each
+                      {t("orders.quantityLine", {
+                        quantity: item.quantity,
+                        price: formatMoney(locale, item.unitPrice, order.currency),
+                      })}
                     </p>
                   </div>
                   <p className="shrink-0 text-sm tabular-nums text-[var(--nx-text)]">
-                    {(item.unitPrice * item.quantity).toFixed(2)}
+                    {formatMoney(locale, mulMoney(item.unitPrice, item.quantity), order.currency)}
                   </p>
                 </li>
               ))}
             </ul>
           </section>
 
+          {order.items.some((item) => isPlanSku(item.product.sku)) ? (
+            <SubscriptionDesk
+              orderId={order.id}
+              stage={subscriptionStageOf({
+                status: order.status,
+                payments: order.payments.map((payment) => ({
+                  status: payment.status,
+                  transferReference: payment.transferReference,
+                  receipts,
+                })),
+                handoff: order.handoff,
+              })}
+              failureReason={order.payments[0]?.failureReason ?? null}
+              transferReference={order.payments[0]?.transferReference ?? null}
+              emailStatus={order.handoff?.emailStatus ?? null}
+              canViewActivation={canViewActivation}
+              canEditActivation={viewer.permissions.includes("orders.update")}
+              canDeliver={viewer.permissions.includes("deliveries.authorize")}
+              canReviewPayment={viewer.permissions.includes("payments.approve")}
+              handoff={
+                order.handoff
+                  ? {
+                      activationCode: canViewActivation ? order.handoff.activationCode : null,
+                      activationMethod: order.handoff.activationMethod,
+                      instructions: order.handoff.instructions,
+                      startsAt: order.handoff.startsAt ? order.handoff.startsAt.toISOString().slice(0, 10) : "",
+                      endsAt: order.handoff.endsAt ? order.handoff.endsAt.toISOString().slice(0, 10) : "",
+                      notes: order.handoff.notes ?? "",
+                      status: order.handoff.status,
+                    }
+                  : null
+              }
+            />
+          ) : null}
+
+          <PaymentProof
+            orderId={order.id}
+            locale={locale}
+            receipts={receipts.map((receipt) => ({
+              id: receipt.id,
+              filename: receipt.filename,
+              contentType: receipt.contentType,
+              sizeBytes: receipt.sizeBytes,
+              uploadedAt: receipt.uploadedAt.toISOString(),
+              available: isStoredReceiptPointer(receipt.storagePath),
+            }))}
+          />
+
           {/* Internal notes */}
           <section className="nx-panel p-5">
             <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">
-              Internal notes
+              {t("common.internalNotes")}
             </h2>
             <p className="mt-1 text-xs text-[var(--nx-text-muted)]">
-              Never shown to the customer.
+              {t("orders.notesPrivate")}
             </p>
 
             {order.internalNotes ? (
@@ -168,7 +249,7 @@ export default async function OrderDetailPage({
               </div>
             ) : (
               <p className="mt-3 text-[0.8125rem] text-[var(--nx-text-subtle)]">
-                No notes yet.
+                {t("orders.noNotes")}
               </p>
             )}
 
@@ -181,26 +262,28 @@ export default async function OrderDetailPage({
         {/* Sidebar */}
         <aside className="space-y-4">
           <section className="nx-panel p-4">
-            <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">Customer</h2>
+            <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">{t("common.customer")}</h2>
             <dl className="mt-3 space-y-2.5 text-[0.8125rem]">
               <div className="flex justify-between gap-3">
-                <dt className="text-[var(--nx-text-muted)]">Name</dt>
+                <dt className="text-[var(--nx-text-muted)]">{t("common.name")}</dt>
                 <dd className="text-end text-[var(--nx-text)]">{order.customer.name}</dd>
               </div>
               <div className="flex justify-between gap-3">
-                <dt className="text-[var(--nx-text-muted)]">Email</dt>
-                <dd className="text-end font-mono text-xs text-[var(--nx-text)]">
+                <dt className="text-[var(--nx-text-muted)]">{t("common.email")}</dt>
+                <dd dir="ltr" className="text-end font-mono text-xs text-[var(--nx-text)]">
                   {order.customer.email}
                 </dd>
               </div>
               <div className="flex justify-between gap-3">
-                <dt className="text-[var(--nx-text-muted)]">Status</dt>
-                <dd className="text-end text-[var(--nx-text)]">{order.customer.status}</dd>
+                <dt className="text-[var(--nx-text-muted)]">{t("common.status")}</dt>
+                <dd className="text-end text-[var(--nx-text)]">
+                  {customerStatusLabel(locale, order.customer.status)}
+                </dd>
               </div>
               <div className="flex justify-between gap-3">
-                <dt className="text-[var(--nx-text-muted)]">Registered</dt>
+                <dt className="text-[var(--nx-text-muted)]">{t("common.registered")}</dt>
                 <dd className="text-end text-[var(--nx-text)]">
-                  {new Date(order.customer.createdAt).toLocaleDateString()}
+                  {formatDate(locale, order.customer.createdAt)}
                 </dd>
               </div>
             </dl>
@@ -208,21 +291,21 @@ export default async function OrderDetailPage({
               href={`/customers/${order.customerId}`}
               className="mt-3 inline-block text-xs text-[var(--nx-accent)] hover:underline"
             >
-              View customer →
+              {t("orders.viewCustomer")}
             </Link>
           </section>
 
           <section className="nx-panel p-4">
-            <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">Payments</h2>
+            <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">{t("orders.payments")}</h2>
             {order.payments.length === 0 ? (
-              <p className="mt-2 text-xs text-[var(--nx-text-subtle)]">None recorded</p>
+              <p className="mt-2 text-xs text-[var(--nx-text-subtle)]">{t("common.none")}</p>
             ) : (
               <ul className="mt-3 space-y-2.5 text-[0.8125rem]">
                 {order.payments.map((payment) => (
                   <li key={payment.id} className="rounded-[9px] border border-[var(--nx-border)] bg-[var(--nx-surface-inset)] p-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[var(--nx-text)]">
-                        {payment.provider === "urpay" ? "urpay" : "Al Rajhi"}
+                        {payment.provider === "urpay" ? t("store.pay.urpayShort") : t("store.pay.bank")}
                       </span>
                       <StatusBadge
                         tone={
@@ -233,16 +316,16 @@ export default async function OrderDetailPage({
                               : "neutral"
                         }
                       >
-                        {payment.status}
+                        {recordStatusLabel(locale, payment.status)}
                       </StatusBadge>
                     </div>
                     <p className="mt-1 text-xs tabular-nums text-[var(--nx-text-muted)]">
-                      {payment.amount.toFixed(2)} {payment.currency}
+                      {formatMoney(locale, payment.amount, payment.currency)}
                       {payment.gatewayReference ? ` · ${payment.gatewayReference}` : ""}
                     </p>
                     {payment.verificationMethod && (
                       <p className="mt-0.5 text-[0.6875rem] text-[var(--nx-text-subtle)]">
-                        via {payment.verificationMethod}
+                        {t("orders.via", { method: payment.verificationMethod })}
                       </p>
                     )}
                   </li>
@@ -253,16 +336,16 @@ export default async function OrderDetailPage({
 
           <section className="nx-panel p-4">
             <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">
-              Administrator gates
+              {t("orders.gates")}
             </h2>
             {order.approvals.length === 0 ? (
-              <p className="mt-2 text-xs text-[var(--nx-text-subtle)]">None recorded</p>
+              <p className="mt-2 text-xs text-[var(--nx-text-subtle)]">{t("common.none")}</p>
             ) : (
               <ul className="mt-3 space-y-2.5 text-[0.8125rem]">
                 {order.approvals.map((approval) => (
                   <li key={approval.id}>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[var(--nx-text)]">{approval.stage}</span>
+                      <span className="text-[var(--nx-text)]">{approvalStageLabel(locale, approval.stage)}</span>
                       <StatusBadge
                         tone={
                           approval.status === "approved"
@@ -272,14 +355,14 @@ export default async function OrderDetailPage({
                               : "warning"
                         }
                       >
-                        {approval.status}
+                        {recordStatusLabel(locale, approval.status)}
                       </StatusBadge>
                     </div>
                     {approval.actor && (
                       <p className="mt-0.5 text-xs text-[var(--nx-text-muted)]">
-                        {approval.actor.name}
+                        {employeeDisplayName(approval.actor.role, locale, approval.actor.name)}
                         {approval.decidedAt
-                          ? ` · ${new Date(approval.decidedAt).toLocaleString()}`
+                          ? ` · ${formatDateTime(locale, approval.decidedAt)}`
                           : ""}
                       </p>
                     )}
@@ -296,21 +379,23 @@ export default async function OrderDetailPage({
 
           {order.purchase && (
             <section className="nx-panel p-4">
-              <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">Purchase</h2>
+              <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">{t("orders.purchase")}</h2>
               <dl className="mt-3 space-y-2 text-[0.8125rem]">
                 <div className="flex justify-between gap-3">
-                  <dt className="text-[var(--nx-text-muted)]">Supplier</dt>
+                  <dt className="text-[var(--nx-text-muted)]">{t("common.supplier")}</dt>
                   <dd className="text-end text-[var(--nx-text)]">{order.purchase.supplier.name}</dd>
                 </div>
                 <div className="flex justify-between gap-3">
-                  <dt className="text-[var(--nx-text-muted)]">Amount</dt>
+                  <dt className="text-[var(--nx-text-muted)]">{t("common.amount")}</dt>
                   <dd className="text-end tabular-nums text-[var(--nx-text)]">
-                    {order.purchase.amount.toFixed(2)} {order.purchase.currency}
+                    {formatMoney(locale, order.purchase.amount, order.purchase.currency)}
                   </dd>
                 </div>
                 <div className="flex justify-between gap-3">
-                  <dt className="text-[var(--nx-text-muted)]">Status</dt>
-                  <dd className="text-end text-[var(--nx-text)]">{order.purchase.status}</dd>
+                  <dt className="text-[var(--nx-text-muted)]">{t("common.status")}</dt>
+                  <dd className="text-end text-[var(--nx-text)]">
+                    {recordStatusLabel(locale, order.purchase.status)}
+                  </dd>
                 </div>
               </dl>
             </section>
@@ -318,17 +403,17 @@ export default async function OrderDetailPage({
 
           <section className="nx-panel p-4">
             <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">
-              Audit history
+              {t("orders.audit")}
             </h2>
             {audit.length === 0 ? (
-              <p className="mt-2 text-xs text-[var(--nx-text-subtle)]">No entries</p>
+              <p className="mt-2 text-xs text-[var(--nx-text-subtle)]">{t("common.noEntries")}</p>
             ) : (
               <ul className="nx-scroll mt-3 max-h-72 space-y-2.5 overflow-y-auto">
                 {audit.map((entry) => (
                   <li key={entry.id} className="text-xs">
                     <p className="font-mono text-[var(--nx-accent)]">{entry.action}</p>
                     <p className="mt-0.5 text-[var(--nx-text-subtle)]">
-                      {new Date(entry.createdAt).toLocaleString()}
+                      {formatDateTime(locale, entry.createdAt)}
                     </p>
                   </li>
                 ))}

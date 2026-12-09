@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { writeAuditLog } from "@/lib/audit";
-import { requirePermission } from "@/modules/auth/guards";
+import { enforceApiPermission } from "@/modules/auth/guards";
 import { validateCsrfPair, readCsrfCookie } from "@/modules/auth/csrf";
 import { CSRF_HEADER_NAME } from "@/modules/auth/session";
 
@@ -28,7 +28,9 @@ export async function PATCH(
     return Response.json({ error: "Invalid request token." }, { status: 403 });
   }
 
-  const session = await requirePermission("customers.manage");
+  const auth = await enforceApiPermission("customers.manage");
+  if (auth instanceof Response) return auth;
+  const session = auth;
 
   const { id } = await params;
   const body = await request.json().catch(() => null);

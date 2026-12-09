@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
-import { CheckoutSchema, PAYMENT_METHOD_LABELS } from "@/modules/storefront/checkout";
+import { CheckoutSchema } from "@/modules/storefront/checkout";
 import { assertValidQuantity, CartError, MAX_ITEM_QUANTITY } from "@/modules/storefront/cart";
 
 describe("storefront product privacy", () => {
@@ -47,7 +47,7 @@ describe("checkout validation", () => {
   const valid = {
     name: "A Customer",
     email: "customer@example.com",
-    paymentMethod: "al_rajhi" as const,
+    paymentMethodId: "test-account-id",
   };
 
   it("accepts a valid checkout", () => {
@@ -65,18 +65,8 @@ describe("checkout validation", () => {
     expect(result.success).toBe(false);
   });
 
-  it("rejects an unsupported payment method", () => {
-    const result = CheckoutSchema.safeParse({ ...valid, paymentMethod: "western_union" });
+  it("rejects an empty payment method id", () => {
+    const result = CheckoutSchema.safeParse({ ...valid, paymentMethodId: "" });
     expect(result.success).toBe(false);
-  });
-
-  it("accepts both supported bank transfer methods", () => {
-    expect(CheckoutSchema.safeParse({ ...valid, paymentMethod: "urpay" }).success).toBe(true);
-    expect(CheckoutSchema.safeParse({ ...valid, paymentMethod: "al_rajhi" }).success).toBe(true);
-  });
-
-  it("labels both payment methods for the customer", () => {
-    expect(PAYMENT_METHOD_LABELS.al_rajhi).toContain("Al Rajhi");
-    expect(PAYMENT_METHOD_LABELS.urpay).toContain("urpay");
   });
 });

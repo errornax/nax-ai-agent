@@ -11,6 +11,8 @@
  * explicitly NOT accepted, no matter who submits it.
  */
 
+import { compareMoney, moneyDiffersByMoreThan, moneyString, type MoneyLike } from "@/lib/money";
+
 export const PAYMENT_STATUSES = [
   "UNPAID",
   "AWAITING_TRANSFER",
@@ -28,7 +30,7 @@ export const PAYMENT_STATUSES = [
 
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 
-export const PAYMENT_PROVIDERS = ["urpay", "al_rajhi"] as const;
+export const PAYMENT_PROVIDERS = ["urpay", "al_rajhi", "bank_transfer"] as const;
 export type PaymentProvider = (typeof PAYMENT_PROVIDERS)[number];
 
 /**
@@ -66,11 +68,11 @@ export class PaymentVerificationError extends Error {
 export interface PaymentVerificationInput {
   status: string;
   provider: string;
-  amount: number;
+  amount: MoneyLike;
   currency: string;
   gatewayReference?: string | null;
   verificationMethod?: string | null;
-  expectedAmount?: number;
+  expectedAmount?: MoneyLike;
 }
 
 /**
@@ -107,13 +109,16 @@ export function assertPaymentVerifiable(input: PaymentVerificationInput): Verifi
     );
   }
 
-  if (input.amount <= 0) {
+  if (compareMoney(input.amount, 0) <= 0) {
     throw new PaymentVerificationError("Payment amount must be greater than zero.");
   }
 
-  if (input.expectedAmount != null && Math.abs(input.expectedAmount - input.amount) > 0.001) {
+  if (
+    input.expectedAmount != null &&
+    moneyDiffersByMoreThan(input.expectedAmount, input.amount, "0.001")
+  ) {
     throw new PaymentVerificationError(
-      `Payment amount ${input.amount} does not match the expected order total ${input.expectedAmount}.`,
+      `Payment amount ${moneyString(input.amount)} does not match the expected order total ${moneyString(input.expectedAmount)}.`,
     );
   }
 

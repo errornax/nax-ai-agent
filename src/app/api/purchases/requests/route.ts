@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requirePermission } from "@/modules/auth/guards";
+import { enforceApiPermission } from "@/modules/auth/guards";
 import { validateCsrfPair, readCsrfCookie } from "@/modules/auth/csrf";
 import { CSRF_HEADER_NAME } from "@/modules/auth/session";
 import {
@@ -26,9 +26,9 @@ const RequestSchema = z.object({
 /**
  * Raise a purchase request.
  *
- * The order must already have an approved payment. The request records the
- * cost, the expected profit and the margin, and it waits for an explicit
- * administrator approval before anything is bought.
+ * Viewing purchase requests is not enough. Creating one requires
+ * `purchases.execute`. The request still waits for an explicit administrator
+ * approval before anything is bought.
  */
 export async function POST(request: Request) {
   const csrfValid = validateCsrfPair(
@@ -40,7 +40,9 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid request token." }, { status: 403 });
   }
 
-  const session = await requirePermission("purchases.view");
+  const auth = await enforceApiPermission("purchases.execute");
+  if (auth instanceof Response) return auth;
+  const session = auth;
 
   const body = await request.json().catch(() => null);
   const parsed = RequestSchema.safeParse(body);

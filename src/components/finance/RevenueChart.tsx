@@ -1,13 +1,16 @@
 "use client";
 
+import { moneyForDisplay, type MoneyLike } from "@/lib/money";
 import { BarChart } from "@/components/ui/Chart";
+import { useFormat } from "@/components/providers/useFormat";
+import { useTranslation } from "@/components/providers/I18nProvider";
 
 interface Bucket {
   period: string;
   label: string;
-  revenue: number;
-  cost: number;
-  profit: number;
+  revenue: MoneyLike;
+  cost: MoneyLike;
+  profit: MoneyLike | null;
   orderCount: number;
 }
 
@@ -18,10 +21,12 @@ interface Bucket {
  * at all when there is no data, rather than a placeholder figure.
  */
 export function RevenueChart({ buckets }: { buckets: Bucket[] }) {
+  const { money } = useFormat();
+  const t = useTranslation();
   if (buckets.length === 0) {
     return (
       <p className="py-8 text-center text-xs text-[var(--nx-text-subtle)]">
-        No transactions in this period.
+        {t("finance.noTransactions")}
       </p>
     );
   }
@@ -30,12 +35,11 @@ export function RevenueChart({ buckets }: { buckets: Bucket[] }) {
     <BarChart
       data={buckets.map((bucket) => ({
         label: bucket.label,
-        value: bucket.revenue,
-        secondary: bucket.cost,
+        value: moneyForDisplay(bucket.revenue),
+        secondary: moneyForDisplay(bucket.cost),
       }))}
       height={220}
-      formatValue={(value) => value.toFixed(2)}
-      emptyMessage="No transactions in this period."
+      formatValue={(value) => money(value)}
     />
   );
 }

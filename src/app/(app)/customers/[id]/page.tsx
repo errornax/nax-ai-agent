@@ -1,11 +1,15 @@
 import Link from "next/link";
+import { sumMoney } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
+import { formatDate, formatMoney } from "@/lib/i18n/format";
+import { getCopy } from "@/lib/i18n/copy";
+import { customerStatusLabel, orderStatusLabel } from "@/lib/i18n/labels";
 import { requireSession } from "@/modules/auth/guards";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
-import { HAPPY_PATH, STATUS_LABELS, type OrderStatus } from "@/lib/workflow/order-state-machine";
+import { HAPPY_PATH, type OrderStatus } from "@/lib/workflow/order-state-machine";
 import type { BadgeTone } from "@/components/ui/StatusBadge";
 
 export const dynamic = "force-dynamic";
@@ -29,6 +33,7 @@ export default async function CustomerDetailPage({
   params: Promise<{ id: string }>;
 }) {
   await requireSession();
+  const { locale, t } = await getCopy();
 
   const { id } = await params;
 
@@ -45,11 +50,11 @@ export default async function CustomerDetailPage({
   if (!customer) {
     return (
       <div>
-        <PageHeader title="Customer not found" breadcrumbs={[{ label: "Customers", href: "/customers" }]} />
+        <PageHeader title={t("empty.customerMissing.title")} breadcrumbs={[{ label: t("nav.customers"), href: "/customers" }]} />
         <div className="nx-panel">
           <EmptyState
-            title="This customer does not exist"
-            description="They may have been removed, or the link is incorrect."
+            title={t("empty.customerGone.title")}
+            description={t("empty.customerMissing.description")}
             action={
               <Link href="/customers" className="text-sm text-[var(--nx-accent)] hover:underline">
                 Back to customers
@@ -64,43 +69,45 @@ export default async function CustomerDetailPage({
   const paidStatuses: readonly OrderStatus[] = HAPPY_PATH.filter(
     (status) => status !== "NEW_ORDER",
   );
-  const totalSpending = customer.orders
-    .filter((order) => paidStatuses.includes(order.status as OrderStatus))
-    .reduce((sum, order) => sum + order.totalAmount, 0);
+  const totalSpending = sumMoney(
+    customer.orders
+      .filter((order) => paidStatuses.includes(order.status as OrderStatus))
+      .map((order) => order.totalAmount),
+  );
 
   return (
     <div>
       <PageHeader
         title={customer.name}
         description={customer.email}
-        breadcrumbs={[{ label: "Customers", href: "/customers" }, { label: customer.name }]}
+        breadcrumbs={[{ label: t("nav.customers"), href: "/customers" }, { label: customer.name }]}
         actions={
           <StatusBadge tone={customer.status === "active" ? "success" : "neutral"} dot>
-            {customer.status}
+            {customerStatusLabel(locale, customer.status)}
           </StatusBadge>
         }
         meta={
           <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="nx-panel p-4">
-              <dt className="nx-eyebrow">Total spending</dt>
+              <dt className="nx-eyebrow">{t("common.totalSpending")}</dt>
               <dd className="mt-1.5 text-lg font-semibold tabular-nums text-[var(--nx-text)]">
-                {totalSpending.toFixed(2)} {customer.orders[0]?.currency ?? "SAR"}
+                {formatMoney(locale, totalSpending, customer.orders[0]?.currency ?? "SAR")}
               </dd>
             </div>
             <div className="nx-panel p-4">
-              <dt className="nx-eyebrow">Orders</dt>
+              <dt className="nx-eyebrow">{t("common.orders")}</dt>
               <dd className="mt-1.5 text-lg font-semibold tabular-nums text-[var(--nx-text)]">
                 {customer.orders.length}
               </dd>
             </div>
             <div className="nx-panel p-4">
-              <dt className="nx-eyebrow">Registered</dt>
+              <dt className="nx-eyebrow">{t("common.registered")}</dt>
               <dd className="mt-1.5 text-sm text-[var(--nx-text)]">
-                {new Date(customer.createdAt).toLocaleDateString()}
+                {formatDate(locale, customer.createdAt)}
               </dd>
             </div>
             <div className="nx-panel p-4">
-              <dt className="nx-eyebrow">Phone</dt>
+              <dt className="nx-eyebrow">{t("common.phone")}</dt>
               <dd className="mt-1.5 text-sm text-[var(--nx-text)]">{customer.phone ?? "—"}</dd>
             </div>
           </dl>
@@ -109,23 +116,23 @@ export default async function CustomerDetailPage({
 
       <section className="nx-panel overflow-hidden">
         <div className="border-b border-[var(--nx-border)] px-4 py-3">
-          <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">Order history</h2>
+          <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">{t("common.orderHistory")}</h2>
         </div>
 
         {customer.orders.length === 0 ? (
           <EmptyState
-            title="No orders yet"
-            description="This customer has not placed an order."
+            title={t("empty.noOrders.title")}
+            description={t("empty.customerOrders")}
           />
         ) : (
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Order</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Items</TableHead>
-                <TableHead align="end">Total</TableHead>
-                <TableHead align="end">Placed</TableHead>
+                <TableHead>{t("common.order")}</TableHead>
+                <TableHead>{t("common.status")}</TableHead>
+                <TableHead>{t("common.items")}</TableHead>
+                <TableHead align="end">{t("common.total")}</TableHead>
+                <TableHead align="end">{t("common.placed")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -140,7 +147,9 @@ export default async function CustomerDetailPage({
                     </a>
                   </TableCell>
                   <TableCell>
-                    <StatusBadge tone={orderTone(order.status)}>{order.status}</StatusBadge>
+                    <StatusBadge tone={orderTone(order.status)}>
+                      {orderStatusLabel(locale, order.status)}
+                    </StatusBadge>
                   </TableCell>
                   <TableCell>
                     <span className="text-xs text-[var(--nx-text-muted)]">
@@ -148,10 +157,10 @@ export default async function CustomerDetailPage({
                     </span>
                   </TableCell>
                   <TableCell align="end" className="tabular-nums">
-                    {order.totalAmount.toFixed(2)} {order.currency}
+                    {formatMoney(locale, order.totalAmount, order.currency)}
                   </TableCell>
                   <TableCell align="end" className="whitespace-nowrap text-[var(--nx-text-muted)]">
-                    {new Date(order.createdAt).toLocaleDateString()}
+                    {formatDate(locale, order.createdAt)}
                   </TableCell>
                 </TableRow>
               ))}
@@ -162,7 +171,7 @@ export default async function CustomerDetailPage({
 
       {customer.notes && (
         <section className="nx-panel mt-4 p-4">
-          <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">Internal notes</h2>
+          <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">{t("common.internalNotes")}</h2>
           <p className="mt-2 whitespace-pre-line text-[0.8125rem] leading-relaxed text-[var(--nx-text-secondary)]">
             {customer.notes}
           </p>

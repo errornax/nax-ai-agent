@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { requirePermission } from "@/modules/auth/guards";
+import { enforceApiPermission } from "@/modules/auth/guards";
 import { validateCsrfPair, readCsrfCookie } from "@/modules/auth/csrf";
 import { CSRF_HEADER_NAME } from "@/modules/auth/session";
 import {
@@ -52,7 +52,9 @@ export async function POST(request: Request) {
   }
 
   // The permission is checked before the session is used for anything else.
-  const session = await requirePermission(GATE_PERMISSIONS[stage] as never);
+  const auth = await enforceApiPermission(GATE_PERMISSIONS[stage] as never);
+  if (auth instanceof Response) return auth;
+  const session = auth;
 
   // The decision is attributed to the employee who performs the work. If the
   // account is not linked to an employee, the decision cannot be attributed

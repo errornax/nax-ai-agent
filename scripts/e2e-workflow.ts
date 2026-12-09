@@ -39,6 +39,8 @@ async function main() {
       category: "Test",
       unitPrice: 60,
       currency: "SAR",
+      durationDays: 30,
+      maxConcurrentSessions: 1,
     },
   });
 

@@ -19,6 +19,7 @@ import { appConfig, integrations } from "@/config";
  * These map to the milestone brief exactly.
  */
 export const NOTIFICATION_EVENTS = [
+  "order_placed",
   "payment_reported",
   "transaction_matched",
   "payment_mismatch",
@@ -29,6 +30,7 @@ export const NOTIFICATION_EVENTS = [
 export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];
 
 export const NOTIFICATION_TITLES: Record<NotificationEvent, string> = {
+  order_placed: "A new subscription order is waiting",
   payment_reported: "A customer reported a payment transfer",
   transaction_matched: "A bank transaction was matched to an order",
   payment_mismatch: "A payment amount does not match the order",

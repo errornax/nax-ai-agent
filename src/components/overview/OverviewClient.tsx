@@ -2,6 +2,7 @@
 
 import { PageHeader } from "@/components/layout/PageHeader";
 import { useTranslation } from "@/components/providers/I18nProvider";
+import { useFormat } from "@/components/providers/useFormat";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -24,6 +25,7 @@ export function OverviewClient({
   activity: ActivityRow[];
 }) {
   const t = useTranslation();
+  const format = useFormat();
 
   return (
     <div>
@@ -87,7 +89,7 @@ export function OverviewClient({
                       <StatusBadge tone={order.statusTone}>{order.status}</StatusBadge>
                     </TableCell>
                     <TableCell align="end" className="tabular-nums">
-                      {order.totalAmount.toFixed(2)} {order.currency}
+                      {format.money(order.totalAmount, order.currency)}
                     </TableCell>
                     <TableCell align="end" className="text-[var(--nx-text-muted)]">
                       {order.createdAt}
@@ -158,7 +160,7 @@ export function OverviewClient({
                       {entry.action}
                     </p>
                     <p className="mt-0.5 text-xs text-[var(--nx-text-muted)]">
-                      {entry.actorName ?? "System"} · {entry.createdAt}
+                      {entry.actorName ?? t("common.system")} · {entry.createdAt}
                     </p>
                   </li>
                 ))}

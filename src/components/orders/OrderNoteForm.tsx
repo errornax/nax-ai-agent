@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/Toast";
 import { useAdminFetch } from "@/components/providers/useAdminFetch";
+import { useFormat } from "@/components/providers/useFormat";
+import { useTranslation } from "@/components/providers/I18nProvider";
 
 /**
  * Adds an internal note to an order. Notes are staff-only and are never
@@ -14,7 +16,9 @@ import { useAdminFetch } from "@/components/providers/useAdminFetch";
 export function OrderNoteForm({ orderId }: { orderId: string }) {
   const router = useRouter();
   const { push } = useToast();
+  const format = useFormat();
   const adminFetch = useAdminFetch();
+  const t = useTranslation();
 
   const [note, setNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -37,8 +41,8 @@ export function OrderNoteForm({ orderId }: { orderId: string }) {
       if (!response.ok) {
         push({
           tone: "error",
-          title: "Could not add the note",
-          description: payload.error ?? "Please try again.",
+          title: t("orders.noteFailed"),
+          description: format.apiError(payload.error) ?? t("toast.tryAgain"),
         });
         setSubmitting(false);
         return;
@@ -47,7 +51,7 @@ export function OrderNoteForm({ orderId }: { orderId: string }) {
       setNote("");
       router.refresh();
     } catch {
-      push({ tone: "error", title: "Could not reach the server" });
+      push({ tone: "error", title: t("approval.offline") });
     } finally {
       setSubmitting(false);
     }
@@ -58,11 +62,11 @@ export function OrderNoteForm({ orderId }: { orderId: string }) {
       <Input
         value={note}
         onChange={(event) => setNote(event.target.value)}
-        placeholder="Add an internal note…"
-        aria-label="Internal note"
+        placeholder={t("orders.notePlaceholder")}
+        aria-label={t("orders.noteLabel")}
       />
       <Button type="submit" variant="secondary" loading={submitting}>
-        Add note
+        {t("orders.addNote")}
       </Button>
     </form>
   );

@@ -7,12 +7,15 @@ import { StatusBadge } from "@/components/ui/StatusBadge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { useToast } from "@/components/ui/Toast";
 import { useAdminFetch } from "@/components/providers/useAdminFetch";
+import { useFormat } from "@/components/providers/useFormat";
+import { useI18n } from "@/components/providers/I18nProvider";
+import { orderStatusLabel } from "@/lib/i18n/labels";
 
 interface DeliveryOrder {
   id: string;
   reference: string;
   status: string;
-  totalAmount: number;
+  totalAmount: string;
   currency: string;
   customer: { name: string; email: string };
   items: Array<{ id: string; name: string; quantity: number }>;
@@ -37,7 +40,9 @@ function hasApproval(approvals: DeliveryOrder["approvals"], stage: string): bool
 export function DeliveryQueue({ orders }: { orders: DeliveryOrder[] }) {
   const router = useRouter();
   const { push } = useToast();
+  const format = useFormat();
   const adminFetch = useAdminFetch();
+  const { locale, t } = useI18n();
 
   const [submitting, setSubmitting] = useState<string | null>(null);
 
@@ -55,17 +60,17 @@ export function DeliveryQueue({ orders }: { orders: DeliveryOrder[] }) {
       if (!response.ok) {
         push({
           tone: "error",
-          title: "The delivery could not be prepared",
-          description: payload.error ?? "Please try again.",
+          title: t("delivery.prepareFailed"),
+          description: format.apiError(payload.error) ?? t("toast.tryAgain"),
         });
         setSubmitting(null);
         return;
       }
 
-      push({ tone: "success", title: "Delivery prepared" });
+      push({ tone: "success", title: t("delivery.prepared") });
       router.refresh();
     } catch {
-      push({ tone: "error", title: "Could not reach the server" });
+      push({ tone: "error", title: t("approval.offline") });
     } finally {
       setSubmitting(null);
     }
@@ -75,8 +80,8 @@ export function DeliveryQueue({ orders }: { orders: DeliveryOrder[] }) {
     return (
       <section className="nx-panel mb-4">
         <EmptyState
-          title="Nothing to deliver"
-          description="Orders appear here once the supplier purchase has been confirmed."
+          title={t("empty.delivery.title")}
+          description={t("empty.delivery.description")}
         />
       </section>
     );
@@ -90,23 +95,28 @@ export function DeliveryQueue({ orders }: { orders: DeliveryOrder[] }) {
 
         const conditions = [
           {
-            label: "Payment approved",
+            id: "payment",
+            label: t("delivery.paymentApproved"),
             met: hasApproval(order.approvals, "payment_approval"),
           },
           {
-            label: "Purchase confirmed",
+            id: "purchase",
+            label: t("delivery.purchaseConfirmed"),
             met: order.purchase !== null && ["executed", "completed", "confirmed"].includes(order.purchase.status),
           },
           {
-            label: "Code available",
+            id: "code",
+            label: t("delivery.codeAvailable"),
             met: order.codes.length > 0,
           },
           {
-            label: "Quality passed",
+            id: "quality",
+            label: t("delivery.qualityPassed"),
             met: latestInspection?.status === "passed",
           },
           {
-            label: "Delivery authorised",
+            id: "delivery",
+            label: t("delivery.authorised"),
             met: hasApproval(order.approvals, "delivery_authorization"),
           },
         ];
@@ -123,17 +133,18 @@ export function DeliveryQueue({ orders }: { orders: DeliveryOrder[] }) {
                 <div className="flex flex-wrap items-center gap-2">
                   <a
                     href={`/orders/${order.id}`}
+                    dir="ltr"
                     className="font-mono text-sm font-semibold text-[var(--nx-accent)] transition hover:underline"
                   >
                     {order.reference}
                   </a>
                   <StatusBadge tone={rejected ? "error" : "neutral"} dot>
-                    {order.status.replace(/_/g, " ").toLowerCase()}
+                    {orderStatusLabel(locale, order.status)}
                   </StatusBadge>
-                  {delivered && <StatusBadge tone="success">delivered</StatusBadge>}
+                  {delivered && <StatusBadge tone="success">{t("delivery.delivered")}</StatusBadge>}
                 </div>
                 <p className="mt-1 text-xs text-[var(--nx-text-muted)]">
-                  {order.customer.name} · {order.customer.email}
+                  {order.customer.name} · <span dir="ltr">{order.customer.email}</span>
                 </p>
                 <p className="mt-0.5 text-xs text-[var(--nx-text-subtle)]">
                   {order.items.map((item) => `${item.name} ×${item.quantity}`).join(", ")}
@@ -141,14 +152,14 @@ export function DeliveryQueue({ orders }: { orders: DeliveryOrder[] }) {
               </div>
 
               <p className="text-sm font-semibold tabular-nums text-[var(--nx-text)]">
-                {order.totalAmount.toFixed(2)} {order.currency}
+                {format.money(order.totalAmount, order.currency)}
               </p>
             </div>
 
             {rejected && (
               <div className="mt-3 rounded-[9px] border border-[var(--nx-error-border)] bg-[var(--nx-error-muted)] px-3.5 py-3">
                 <p className="text-xs font-medium text-[var(--nx-error)]">
-                  Quality control rejected this product. It cannot be delivered.
+                  {t("delivery.rejected")}
                 </p>
                 {latestInspection?.rejectionReason && (
                   <p className="mt-1 text-xs text-[var(--nx-text-secondary)]">
@@ -161,7 +172,7 @@ export function DeliveryQueue({ orders }: { orders: DeliveryOrder[] }) {
             <ul className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
               {conditions.map((condition) => (
                 <li
-                  key={condition.label}
+                  key={condition.id}
                   className="flex items-center gap-1.5 text-[0.6875rem]"
                 >
                   <span
@@ -182,9 +193,9 @@ export function DeliveryQueue({ orders }: { orders: DeliveryOrder[] }) {
 
             <div className="mt-4 flex items-center justify-between gap-3">
               <span className="text-xs text-[var(--nx-text-subtle)]">
-                {order.codes.length} code{order.codes.length === 1 ? "" : "s"} retrieved
+                {t("delivery.codes", { count: order.codes.length })}
                 {order.purchase?.externalReference
-                  ? ` · supplier ref ${order.purchase.externalReference}`
+                  ? ` · ${t("delivery.supplierRef", { reference: order.purchase.externalReference })}`
                   : ""}
               </span>
 
@@ -197,7 +208,7 @@ export function DeliveryQueue({ orders }: { orders: DeliveryOrder[] }) {
                   loading={submitting === order.id}
                   onClick={() => prepareDelivery(order.id)}
                 >
-                  {ready ? "Prepare delivery" : "Conditions not met"}
+                  {ready ? t("delivery.prepare") : t("delivery.notReady")}
                 </Button>
               )}
             </div>

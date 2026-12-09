@@ -8,6 +8,7 @@
 
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
+import { moneyString, mulMoney, sumMoney, type MoneyLike } from "@/lib/money";
 import { PUBLIC_PRODUCT_SELECT, type PublicProduct } from "./catalog";
 
 export const CART_COOKIE_NAME = "nexus_cart";
@@ -28,8 +29,8 @@ export class CartError extends Error {
 export interface CartLine {
   id: string;
   quantity: number;
-  unitPrice: number;
-  lineTotal: number;
+  unitPrice: string;
+  lineTotal: string;
   product: PublicProduct;
 }
 
@@ -37,7 +38,7 @@ export interface CartSummary {
   id: string;
   lines: CartLine[];
   itemCount: number;
-  subtotal: number;
+  subtotal: string;
   currency: string;
 }
 
@@ -84,12 +85,15 @@ export async function getCart(token: string): Promise<CartSummary | null> {
   const lines: CartLine[] = cart.items.map((item) => ({
     id: item.id,
     quantity: item.quantity,
-    unitPrice: item.storefrontItem.sellingPrice,
-    lineTotal: item.storefrontItem.sellingPrice * item.quantity,
-    product: item.storefrontItem,
+    unitPrice: moneyString(item.storefrontItem.sellingPrice),
+    lineTotal: mulMoney(item.storefrontItem.sellingPrice, item.quantity),
+    product: {
+      ...item.storefrontItem,
+      sellingPrice: moneyString(item.storefrontItem.sellingPrice),
+    },
   }));
 
-  const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);
+  const subtotal = sumMoney(lines.map((line) => line.lineTotal));
   const currency = lines[0]?.product.currency ?? "SAR";
 
   return {

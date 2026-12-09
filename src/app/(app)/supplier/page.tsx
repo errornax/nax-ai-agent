@@ -1,4 +1,8 @@
+import { isPositiveDecimal, moneyString, percentString } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
+import { formatMoney, formatPercent } from "@/lib/i18n/format";
+import { getCopy } from "@/lib/i18n/copy";
+import { recordStatusLabel } from "@/lib/i18n/labels";
 import { requirePermission } from "@/modules/auth/guards";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -20,6 +24,7 @@ export const dynamic = "force-dynamic";
  */
 export default async function SupplierPage() {
   await requirePermission("supplier.view");
+  const { locale, t } = await getCopy();
 
   const [supplier, snapshots, priceChanges, reviews] = await Promise.all([
     prisma.supplier.findFirst(),
@@ -68,9 +73,9 @@ export default async function SupplierPage() {
   const reviewRows = reviews.map((review) => ({
     id: review.id,
     externalProductId: review.externalProductId,
-    previousPrice: review.previousPrice,
-    newPrice: review.newPrice,
-    changePercent: review.changePercent,
+    previousPrice: moneyString(review.previousPrice),
+    newPrice: moneyString(review.newPrice),
+    changePercent: percentString(review.changePercent),
     currency: review.currency,
     orderId: review.orderId,
     orderReference: review.order?.reference ?? null,
@@ -80,12 +85,12 @@ export default async function SupplierPage() {
   return (
     <div>
       <PageHeader
-        title="Supplier Research"
-        description="The supplier catalogue, the price history and the price changes waiting for review."
-        breadcrumbs={[{ label: "Supplier" }]}
+        title={t("page.supplier.title")}
+        description={t("page.supplier.subtitle")}
+        breadcrumbs={[{ label: t("nav.supplier") }]}
         actions={
           <span className="nexus-badge text-[var(--nx-text-muted)]">
-            {supplier?.name ?? "No supplier"}
+            {supplier?.name ?? t("supplier.none")}
           </span>
         }
       />
@@ -94,13 +99,12 @@ export default async function SupplierPage() {
         {/* The storefront's access restrictions, stated plainly. */}
         <section className="nx-panel border-[var(--nx-warning-border)] p-4">
           <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-warning)]">
-            The supplier storefront is not automated
+            {t("supplier.notAutomated")}
           </h2>
           <p className="mt-1 text-xs leading-relaxed text-[var(--nx-text-muted)]">
-            {supplier?.baseUrl ?? "The supplier"} is protected by an Alibaba ESA web application
-            firewall with a slide CAPTCHA, and it publishes no API. The CAPTCHA is not bypassed and
-            no access restriction is circumvented. Instead, an operator opens the storefront,
-            records what is shown, and the capture is stored below with its timestamp and evidence.
+            {t("supplier.waf", {
+              url: `\u2066${supplier?.baseUrl ?? t("supplier.theSupplier")}\u2069`,
+            })}
           </p>
         </section>
 
@@ -114,23 +118,22 @@ export default async function SupplierPage() {
           <section className="nx-panel overflow-hidden">
             <div className="border-b border-[var(--nx-border)] px-4 py-3">
               <h2 className="text-[0.8125rem] font-semibold text-[var(--nx-text)]">
-                Price changes
+                {t("supplier.review")}
               </h2>
               <p className="mt-0.5 text-[0.6875rem] text-[var(--nx-text-subtle)]">
-                A price increase pauses the purchase until the administrator has reviewed the new
-                margin.
+                {t("supplier.reviewHint")}
               </p>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-[0.8125rem]">
                 <thead>
                   <tr className="border-b border-[var(--nx-border)] text-xs text-[var(--nx-text-muted)]">
-                    <th className="px-4 py-2.5 text-start font-medium">Product</th>
-                    <th className="px-4 py-2.5 text-start font-medium">Order</th>
-                    <th className="px-4 py-2.5 text-end font-medium">Was</th>
-                    <th className="px-4 py-2.5 text-end font-medium">Now</th>
-                    <th className="px-4 py-2.5 text-end font-medium">Change</th>
-                    <th className="px-4 py-2.5 text-start font-medium">Action</th>
+                    <th className="px-4 py-2.5 text-start font-medium">{t("common.product")}</th>
+                    <th className="px-4 py-2.5 text-start font-medium">{t("common.order")}</th>
+                    <th className="px-4 py-2.5 text-end font-medium">{t("common.was")}</th>
+                    <th className="px-4 py-2.5 text-end font-medium">{t("common.now")}</th>
+                    <th className="px-4 py-2.5 text-end font-medium">{t("common.change")}</th>
+                    <th className="px-4 py-2.5 text-start font-medium">{t("common.action")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--nx-border-subtle)]">
@@ -145,19 +148,19 @@ export default async function SupplierPage() {
                         {change.orderReference ?? "—"}
                       </td>
                       <td className="px-4 py-2.5 text-end tabular-nums text-[var(--nx-text-muted)]">
-                        {change.previousPrice.toFixed(2)}
+                        {formatMoney(locale, change.previousPrice, change.currency)}
                       </td>
                       <td className="px-4 py-2.5 text-end tabular-nums text-[var(--nx-text)]">
-                        {change.newPrice.toFixed(2)} {change.currency}
+                        {formatMoney(locale, change.newPrice, change.currency)}
                       </td>
                       <td
                         className={`px-4 py-2.5 text-end tabular-nums ${
-                          change.changePercent > 0
+                          isPositiveDecimal(change.changePercent)
                             ? "text-[var(--nx-error)]"
                             : "text-[var(--nx-success)]"
                         }`}
                       >
-                        {change.changePercent.toFixed(1)}%
+                        {formatPercent(locale, change.changePercent)}
                       </td>
                       <td className="px-4 py-2.5">
                         <StatusBadge
@@ -170,7 +173,7 @@ export default async function SupplierPage() {
                           }
                           dot
                         >
-                          {change.action.replace(/_/g, " ")}
+                          {recordStatusLabel(locale, change.action)}
                         </StatusBadge>
                       </td>
                     </tr>
@@ -184,8 +187,8 @@ export default async function SupplierPage() {
         {snapshots.length === 0 && (
           <section className="nx-panel">
             <EmptyState
-              title="No supplier snapshots yet"
-              description="Record the first capture above to start the price history."
+              title={t("supplier.noneTitle")}
+              description={t("empty.supplierHistory")}
             />
           </section>
         )}

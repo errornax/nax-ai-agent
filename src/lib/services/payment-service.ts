@@ -16,7 +16,9 @@
  *     real bank or gateway reference.
  */
 
-import { createHash } from "node:crypto";
+import { moneyString } from "@/lib/money";
+import { accessCodesMatch, inspectReceipt } from "@/lib/receipts/inspect";
+import { isStoredReceiptPointer, storeReceiptObject } from "@/lib/receipts/store";
 import { prisma } from "@/lib/prisma";
 import { writeAuditLog } from "@/lib/audit";
 import { logger } from "@/lib/logger";
@@ -24,6 +26,7 @@ import {
   assertPaymentTransition,
   assertPaymentVerifiable,
   canTransitionPayment,
+  RECEIVED_PAYMENT_STATUSES,
   type PaymentProvider,
   type PaymentStatus,
 } from "@/lib/workflow/payment-verification";
@@ -33,6 +36,7 @@ import {
   type ReconciliationTransaction,
 } from "@/lib/workflow/reconciliation";
 import { notifyAdministrator } from "@/lib/services/notification-service";
+import { OrderLockError, withOrderWriteLock } from "@/lib/services/order-write-lock";
 import { transitionOrder } from "./order-service";
 
 export class PaymentServiceError extends Error {
@@ -42,8 +46,8 @@ export class PaymentServiceError extends Error {
   }
 }
 
-/** The accepted receipt image types. */
-export const RECEIPT_MIME_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
+/** The accepted receipt types. The bytes, not this list alone, decide acceptance. */
+export const RECEIPT_MIME_TYPES = ["image/png", "image/jpeg", "image/webp", "application/pdf"] as const;
 
 /** The largest receipt we accept, in bytes. */
 export const MAX_RECEIPT_BYTES = 5 * 1024 * 1024;
@@ -66,95 +70,155 @@ export interface SubmitTransferInput {
 export async function submitTransferReport(
   input: SubmitTransferInput,
 ): Promise<{ paymentId: string }> {
-  const order = await prisma.order.findUnique({
-    where: { id: input.orderId },
-    include: { payments: true },
-  });
-
-  if (!order) throw new PaymentServiceError("That order does not exist.");
-
-  const existing = order.payments[0];
-  if (!existing) {
-    throw new PaymentServiceError("This order has no payment record to update.");
-  }
-
   if (!input.transferReference || input.transferReference.trim().length === 0) {
     throw new PaymentServiceError(
       "A transfer reference is required so we can find your payment in the bank statement.",
     );
   }
 
-  if (existing.status === "ADMIN_APPROVED") {
-    throw new PaymentServiceError("This payment has already been approved.");
+  const transferReference = input.transferReference.trim();
+  const amount = moneyString(input.amount);
+  let reported: { paymentId: string; reference: string; currency: string; expected: string } | null = null;
+
+  try {
+    reported = await withOrderWriteLock(input.orderId, async (tx) => {
+      const order = await tx.order.findUnique({
+        where: { id: input.orderId },
+        include: { payments: true },
+      });
+      if (!order) throw new PaymentServiceError("That order does not exist.");
+
+      const existing = order.payments[0];
+      if (!existing) {
+        throw new PaymentServiceError("This order has no payment record to update.");
+      }
+      if (existing.status === "ADMIN_APPROVED") {
+        throw new PaymentServiceError("This payment has already been approved.");
+      }
+      if (existing.status === "RECEIPT_UPLOADED" && existing.transferReference === transferReference) {
+        return null;
+      }
+
+      let status = existing.status;
+      let orderStatus = order.status;
+      if (status === "REJECTED") {
+        const reopened = assertPaymentTransition(status, "AWAITING_TRANSFER");
+        await tx.payment.update({ where: { id: existing.id }, data: { status: reopened, failureReason: null } });
+        status = reopened;
+      }
+      if (orderStatus === "PAYMENT_FAILED" || orderStatus === "PAYMENT_MISMATCH") {
+        orderStatus = await transitionOrder(order.id, "AWAITING_CUSTOMER_PAYMENT", {
+          actorId: input.actorId ?? null,
+          tx,
+        });
+      }
+      if (status === "UNPAID") {
+        const opened = assertPaymentTransition(status, "AWAITING_TRANSFER");
+        await tx.payment.update({ where: { id: existing.id }, data: { status: opened } });
+        await writeAuditLog(
+          {
+            entityType: "Payment",
+            entityId: existing.id,
+            orderId: order.id,
+            action: "payment.awaiting_transfer",
+            actorId: input.actorId ?? null,
+            detail: { from: status, to: opened },
+          },
+          tx,
+        );
+        status = opened;
+      }
+
+      if (!canTransitionPayment(status, "RECEIPT_UPLOADED")) {
+        throw new PaymentServiceError(
+          `A payment in state "${status}" cannot accept a transfer report.`,
+        );
+      }
+
+      const expected = moneyString(order.expectedAmount ?? order.totalAmount);
+      const mismatch = detectMismatch(amount, expected);
+      const payment = await tx.payment.update({
+        where: { id: existing.id },
+        data: {
+          status: "RECEIPT_UPLOADED",
+          amount,
+          transferReference,
+          transferDate: input.transferDate ?? null,
+          reportedAt: new Date(),
+        },
+      });
+
+      await writeAuditLog(
+        {
+          entityType: "Payment",
+          entityId: payment.id,
+          orderId: order.id,
+          action: "payment.transfer_reported",
+          actorId: input.actorId ?? null,
+          detail: {
+            provider: input.provider,
+            amount,
+            expectedAmount: expected,
+            transferReference,
+            hasMismatch: mismatch.mismatch,
+          },
+        },
+        tx,
+      );
+
+      if (orderStatus === "AWAITING_CUSTOMER_PAYMENT" || orderStatus === "TRANSFER_REPORTED") {
+        await transitionOrder(order.id, "TRANSFER_REPORTED", {
+          actorId: input.actorId ?? null,
+          detail: { amount },
+          tx,
+        });
+      }
+
+      return {
+        paymentId: payment.id,
+        reference: order.reference,
+        currency: order.currency,
+        expected,
+      };
+    });
+  } catch (error) {
+    if (error instanceof OrderLockError) {
+      throw new PaymentServiceError("That order does not exist.");
+    }
+    throw error;
   }
 
-  // A payment that is still UNPAID first has to be opened for transfer. The
-  // customer reports against an open transfer, so the payment is moved to
-  // AWAITING_TRANSFER before the report is recorded.
-  const currentStatus =
-    existing.status === "UNPAID"
-      ? await (async () => {
-          await setPaymentStatus(existing.id, "AWAITING_TRANSFER", input.actorId ?? null);
-          return "AWAITING_TRANSFER" as const;
-        })()
-      : existing.status;
-
-  if (!canTransitionPayment(currentStatus, "RECEIPT_UPLOADED")) {
-    throw new PaymentServiceError(
-      `A payment in state "${currentStatus}" cannot accept a transfer report.`,
-    );
+  if (!reported) {
+    const existing = await prisma.payment.findFirst({
+      where: { orderId: input.orderId, transferReference },
+      select: { id: true },
+    });
+    if (!existing) throw new PaymentServiceError("This order has no payment record to update.");
+    return { paymentId: existing.id };
   }
 
-  const mismatch = detectMismatch(input.amount, order.expectedAmount ?? order.totalAmount);
-
-  const payment = await prisma.payment.update({
-    where: { id: existing.id },
-    data: {
-      status: "RECEIPT_UPLOADED",
-      amount: input.amount,
-      transferReference: input.transferReference.trim(),
-      transferDate: input.transferDate ?? null,
-      reportedAt: new Date(),
-    },
-  });
-
-  await writeAuditLog({
-    entityType: "Payment",
-    entityId: payment.id,
-    orderId: order.id,
-    action: "payment.transfer_reported",
-    actorId: input.actorId ?? null,
-    detail: {
-      provider: input.provider,
-      amount: input.amount,
-      expectedAmount: order.expectedAmount ?? order.totalAmount,
-      transferReference: payment.transferReference,
-      hasMismatch: mismatch.mismatch,
-    },
-  });
-
-  // The order moves forward only if the state machine allows it.
-  if (order.status === "AWAITING_CUSTOMER_PAYMENT" || order.status === "TRANSFER_REPORTED") {
-    await transitionOrder(order.id, "TRANSFER_REPORTED", {
-      actorId: input.actorId ?? null,
-      detail: { amount: input.amount },
+  try {
+    await notifyAdministrator({
+      event: "payment_reported",
+      orderId: input.orderId,
+      entityId: reported.paymentId,
+      summary: `Order ${reported.reference}: a customer reported a ${amount} ${reported.currency} transfer via ${input.provider}.`,
+      detail: {
+        reference: reported.reference,
+        amount,
+        expectedAmount: reported.expected,
+        transferReference,
+      },
+    });
+  } catch (error) {
+    logger.error("Payment report notification failed", {
+      orderId: input.orderId,
+      paymentId: reported.paymentId,
+      reason: error instanceof Error ? error.message : "notification failed",
     });
   }
 
-  await notifyAdministrator({
-    event: "payment_reported",
-    orderId: order.id,
-    entityId: payment.id,
-    summary: `Order ${order.reference}: a customer reported a ${input.amount} ${order.currency} transfer via ${input.provider}.`,
-    detail: {
-      reference: order.reference,
-      amount: input.amount,
-      expectedAmount: order.expectedAmount ?? order.totalAmount,
-      transferReference: payment.transferReference,
-    },
-  });
-
-  return { paymentId: payment.id };
+  return { paymentId: reported.paymentId };
 }
 
 /**
@@ -163,65 +227,113 @@ export async function submitTransferReport(
  * The image is evidence, not proof. It is stored, checksummed, and linked to
  * the payment, but it never changes the payment status on its own.
  */
+/**
+ * Confirm the caller holds this order's tracking code.
+ *
+ * Knowing the order id is not enough to attach a receipt.
+ */
+export async function assertCustomerOwnsOrder(orderId: string, accessCode: string): Promise<void> {
+  const tracking = await prisma.orderTracking.findUnique({
+    where: { orderId },
+    select: { accessCode: true },
+  });
+  if (!tracking || !accessCodesMatch(tracking.accessCode, accessCode)) {
+    throw new PaymentServiceError("That order could not be confirmed.");
+  }
+}
+
 export async function attachReceipt(
   paymentId: string,
   file: { buffer: Buffer; filename: string; contentType: string },
   actorId?: string | null,
 ): Promise<{ receiptId: string }> {
-  if (!(RECEIPT_MIME_TYPES as readonly string[]).includes(file.contentType)) {
-    throw new PaymentServiceError(
-      `Receipts must be one of: ${RECEIPT_MIME_TYPES.join(", ")}. Received "${file.contentType}".`,
-    );
+  const inspection = inspectReceipt(file.buffer, file.contentType);
+  if (!inspection.ok) {
+    throw new PaymentServiceError(inspection.reason);
   }
 
-  if (file.buffer.length > MAX_RECEIPT_BYTES) {
-    throw new PaymentServiceError(
-      `A receipt may be at most ${Math.round(MAX_RECEIPT_BYTES / 1024 / 1024)} MB.`,
-    );
+  const located = await prisma.payment.findUnique({
+    where: { id: paymentId },
+    select: { orderId: true },
+  });
+  if (!located) throw new PaymentServiceError("That payment does not exist.");
+
+  const filename = sanitizeFilename(file.filename);
+
+  try {
+    const receiptId = await withOrderWriteLock(located.orderId, async (tx) => {
+      const payment = await tx.payment.findUnique({ where: { id: paymentId } });
+      if (!payment || payment.orderId !== located.orderId) {
+        throw new PaymentServiceError("That payment does not exist.");
+      }
+
+      const duplicate = await tx.paymentReceipt.findFirst({
+        where: { paymentId, checksum: inspection.checksum },
+      });
+      if (duplicate) {
+        if (!isStoredReceiptPointer(duplicate.storagePath)) {
+          const storagePath = await storeReceiptObject(tx, file.buffer);
+          await tx.paymentReceipt.update({
+            where: { id: duplicate.id },
+            data: {
+              storagePath,
+              contentType: inspection.contentType,
+              sizeBytes: inspection.sizeBytes,
+            },
+          });
+        }
+        return duplicate.id;
+      }
+
+      let storagePath: string;
+      try {
+        storagePath = await storeReceiptObject(tx, file.buffer);
+      } catch (error) {
+        throw new PaymentServiceError(
+          error instanceof Error ? error.message : "The receipt could not be stored.",
+        );
+      }
+
+      const receipt = await tx.paymentReceipt.create({
+        data: {
+          paymentId,
+          orderId: payment.orderId,
+          storagePath,
+          filename,
+          contentType: inspection.contentType,
+          sizeBytes: inspection.sizeBytes,
+          checksum: inspection.checksum,
+        },
+      });
+
+      await writeAuditLog(
+        {
+          entityType: "PaymentReceipt",
+          entityId: receipt.id,
+          orderId: payment.orderId,
+          action: "payment.receipt_uploaded",
+          actorId: actorId ?? null,
+          detail: {
+            filename: receipt.filename,
+            contentType: receipt.contentType,
+            sizeBytes: receipt.sizeBytes,
+            checksum: inspection.checksum,
+          },
+        },
+        tx,
+      );
+
+      return receipt.id;
+    });
+
+    logger.info("Payment receipt stored", { paymentId, sizeBytes: file.buffer.length });
+    return { receiptId };
+  } catch (error) {
+    if (error instanceof OrderLockError) {
+      throw new PaymentServiceError("That payment does not exist.");
+    }
+    throw error;
   }
-
-  const payment = await prisma.payment.findUnique({ where: { id: paymentId } });
-  if (!payment) throw new PaymentServiceError("That payment does not exist.");
-
-  const checksum = hashBuffer(file.buffer);
-
-  // A receipt with the same checksum on the same payment is a duplicate
-  // upload and is not stored twice.
-  const duplicate = await prisma.paymentReceipt.findFirst({
-    where: { paymentId, checksum },
-  });
-
-  if (duplicate) {
-    throw new PaymentServiceError("This exact receipt has already been uploaded.");
-  }
-
-  const storagePath = `receipts/${paymentId}/${checksum.slice(0, 16)}-${sanitizeFilename(file.filename)}`;
-
-  const receipt = await prisma.paymentReceipt.create({
-    data: {
-      paymentId,
-      orderId: payment.orderId,
-      storagePath,
-      filename: sanitizeFilename(file.filename),
-      contentType: file.contentType,
-      sizeBytes: file.buffer.length,
-      checksum,
-    },
-  });
-
-  await writeAuditLog({
-    entityType: "PaymentReceipt",
-    entityId: receipt.id,
-    orderId: payment.orderId,
-    action: "payment.receipt_uploaded",
-    actorId: actorId ?? null,
-    // The filename and checksum are recorded; the file contents are not.
-    detail: { filename: receipt.filename, sizeBytes: receipt.sizeBytes, checksum },
-  });
-
-  logger.info("Payment receipt stored", { paymentId, sizeBytes: receipt.sizeBytes });
-
-  return { receiptId: receipt.id };
 }
 
 /**
@@ -231,23 +343,8 @@ export async function beginVerification(
   paymentId: string,
   actorId?: string | null,
 ): Promise<PaymentStatus> {
-  const payment = await prisma.payment.findUnique({ where: { id: paymentId } });
-  if (!payment) throw new PaymentServiceError("That payment does not exist.");
-
-  const next = assertPaymentTransition(payment.status, "UNDER_VERIFICATION");
-
-  await prisma.payment.update({ where: { id: paymentId }, data: { status: next } });
-
-  await writeAuditLog({
-    entityType: "Payment",
-    entityId: paymentId,
-    orderId: payment.orderId,
-    action: "payment.verification_started",
-    actorId: actorId ?? null,
-    detail: { from: payment.status, to: next },
-  });
-
-  return next;
+  await setPaymentStatus(paymentId, "UNDER_VERIFICATION", actorId);
+  return "UNDER_VERIFICATION";
 }
 
 /**
@@ -262,90 +359,209 @@ export async function verifyPayment(
     gatewayReference: string;
     verificationMethod: string;
     actorId?: string | null;
+    /** Writes the staff confirmation audit in the same transaction as the verification. */
+    staffConfirmation?: boolean;
   },
 ): Promise<void> {
-  const payment = await prisma.payment.findUnique({
+  const located = await prisma.payment.findUnique({
     where: { id: paymentId },
-    include: { order: true },
+    select: { orderId: true },
   });
+  if (!located) throw new PaymentServiceError("That payment does not exist.");
 
-  if (!payment) throw new PaymentServiceError("That payment does not exist.");
+  let mismatchNotice: {
+    orderId: string;
+    reference: string;
+    currency: string;
+    received: string;
+    expected: string;
+    delta: string;
+  } | null = null;
+  let verifiedNotice: {
+    orderId: string;
+    reference: string;
+    amount: string;
+    currency: string;
+    gatewayReference: string;
+    verificationMethod: string;
+  } | null = null;
 
-  const expected = payment.order.expectedAmount ?? payment.order.totalAmount;
+  try {
+    await withOrderWriteLock(located.orderId, async (tx) => {
+      const payment = await tx.payment.findUnique({
+        where: { id: paymentId },
+        include: { order: true },
+      });
+      if (!payment) throw new PaymentServiceError("That payment does not exist.");
 
-  // Detect a mismatch before verifying. A mismatched amount must not be
-  // recorded as verified.
-  const mismatch = detectMismatch(payment.amount, expected);
-  if (mismatch.mismatch) {
-    await setPaymentStatus(payment.id, "PAYMENT_MISMATCH", input.actorId, {
-      received: payment.amount,
-      expected,
-      delta: mismatch.delta,
+      const expected = payment.order.expectedAmount ?? payment.order.totalAmount;
+      const sameReference = payment.gatewayReference === input.gatewayReference;
+      if (
+        sameReference &&
+        (RECEIVED_PAYMENT_STATUSES as readonly string[]).includes(payment.status)
+      ) {
+        return;
+      }
+
+      const mismatch = detectMismatch(payment.amount, expected);
+      if (mismatch.mismatch) {
+        if (payment.status !== "PAYMENT_MISMATCH") {
+          const next = assertPaymentTransition(payment.status, "PAYMENT_MISMATCH");
+          await tx.payment.update({ where: { id: payment.id }, data: { status: next } });
+          await writeAuditLog(
+            {
+              entityType: "Payment",
+              entityId: payment.id,
+              orderId: payment.orderId,
+              action: "payment.payment_mismatch",
+              actorId: input.actorId ?? null,
+              detail: {
+                from: payment.status,
+                to: next,
+                received: moneyString(payment.amount),
+                expected: moneyString(expected),
+                delta: mismatch.delta,
+              },
+            },
+            tx,
+          );
+        }
+        mismatchNotice = {
+          orderId: payment.orderId,
+          reference: payment.order.reference,
+          currency: payment.currency,
+          received: moneyString(payment.amount),
+          expected: moneyString(expected),
+          delta: mismatch.delta,
+        };
+        return;
+      }
+
+      const method = assertPaymentVerifiable({
+        status: "verified",
+        provider: payment.provider,
+        amount: payment.amount,
+        currency: payment.currency,
+        gatewayReference: input.gatewayReference,
+        verificationMethod: input.verificationMethod,
+        expectedAmount: expected,
+      });
+
+      await tx.payment.update({
+        where: { id: paymentId },
+        data: {
+          status: "PAYMENT_VERIFIED",
+          gatewayReference: input.gatewayReference,
+          verificationMethod: method,
+          verifiedAt: new Date(),
+        },
+      });
+
+      await writeAuditLog(
+        {
+          entityType: "Payment",
+          entityId: paymentId,
+          orderId: payment.orderId,
+          action: "payment.verified",
+          actorId: input.actorId ?? null,
+          detail: { gatewayReference: input.gatewayReference, verificationMethod: method },
+        },
+        tx,
+      );
+
+      if (input.staffConfirmation) {
+        await writeAuditLog(
+          {
+            entityType: "Payment",
+            entityId: paymentId,
+            orderId: payment.orderId,
+            action: "payment.verified_by_staff",
+            actorId: input.actorId ?? null,
+            detail: { gatewayReference: input.gatewayReference, verificationMethod: method },
+          },
+          tx,
+        );
+      }
+
+      if (
+        payment.order.status === "PAYMENT_UNDER_VERIFICATION" ||
+        payment.order.status === "TRANSFER_REPORTED"
+      ) {
+        await transitionOrder(payment.orderId, "PAYMENT_UNDER_VERIFICATION", {
+          actorId: input.actorId ?? null,
+          tx,
+        });
+        await transitionOrder(payment.orderId, "PAYMENT_VERIFIED", {
+          actorId: input.actorId ?? null,
+          tx,
+        });
+        await transitionOrder(payment.orderId, "AWAITING_ADMIN_APPROVAL", {
+          actorId: input.actorId ?? null,
+          tx,
+        });
+      }
+
+      verifiedNotice = {
+        orderId: payment.orderId,
+        reference: payment.order.reference,
+        amount: moneyString(payment.amount),
+        currency: payment.currency,
+        gatewayReference: input.gatewayReference,
+        verificationMethod: method,
+      };
     });
+  } catch (error) {
+    if (error instanceof OrderLockError) {
+      throw new PaymentServiceError("That payment does not exist.");
+    }
+    throw error;
+  }
 
+  if (mismatchNotice) {
+    const notice = mismatchNotice as {
+      orderId: string;
+      reference: string;
+      currency: string;
+      received: string;
+      expected: string;
+      delta: string;
+    };
     await notifyAdministrator({
       event: "payment_mismatch",
-      orderId: payment.orderId,
-      entityId: payment.id,
+      orderId: notice.orderId,
+      entityId: paymentId,
       summary:
-        `Order ${payment.order.reference}: received ${payment.amount} ${payment.currency} ` +
-        `but ${expected} ${payment.order.currency} was expected.`,
-      detail: { received: payment.amount, expected, delta: mismatch.delta },
+        `Order ${notice.reference}: received ${notice.received} ${notice.currency} ` +
+        `but ${notice.expected} ${notice.currency} was expected.`,
+      detail: {
+        received: notice.received,
+        expected: notice.expected,
+        delta: notice.delta,
+      },
     });
-
     throw new PaymentServiceError(
-      `The received amount (${payment.amount}) does not match the expected amount (${expected}).`,
+      `The received amount (${notice.received}) does not match the expected amount (${notice.expected}).`,
     );
   }
 
-  const method = assertPaymentVerifiable({
-    status: "verified",
-    provider: payment.provider,
-    amount: payment.amount,
-    currency: payment.currency,
-    gatewayReference: input.gatewayReference,
-    verificationMethod: input.verificationMethod,
-    expectedAmount: expected,
-  });
-
-  await prisma.payment.update({
-    where: { id: paymentId },
-    data: {
-      status: "PAYMENT_VERIFIED",
-      gatewayReference: input.gatewayReference,
-      verificationMethod: method,
-      verifiedAt: new Date(),
-    },
-  });
-
-  await writeAuditLog({
-    entityType: "Payment",
-    entityId: paymentId,
-    orderId: payment.orderId,
-    action: "payment.verified",
-    actorId: input.actorId ?? null,
-    detail: { gatewayReference: input.gatewayReference, verificationMethod: method },
-  });
-
-  await notifyAdministrator({
-    event: "transaction_matched",
-    orderId: payment.orderId,
-    entityId: payment.id,
-    summary: `Order ${payment.order.reference}: a ${payment.amount} ${payment.currency} payment was verified.`,
-    detail: { gatewayReference: input.gatewayReference, verificationMethod: method },
-  });
-
-  // Move the order forward if the state machine allows it.
-  const order = payment.order;
-  if (order.status === "PAYMENT_UNDER_VERIFICATION" || order.status === "TRANSFER_REPORTED") {
-    await transitionOrder(payment.orderId, "PAYMENT_UNDER_VERIFICATION", {
-      actorId: input.actorId ?? null,
-    });
-    await transitionOrder(payment.orderId, "PAYMENT_VERIFIED", {
-      actorId: input.actorId ?? null,
-    });
-    await transitionOrder(payment.orderId, "AWAITING_ADMIN_APPROVAL", {
-      actorId: input.actorId ?? null,
+  if (verifiedNotice) {
+    const notice = verifiedNotice as {
+      orderId: string;
+      reference: string;
+      amount: string;
+      currency: string;
+      gatewayReference: string;
+      verificationMethod: string;
+    };
+    await notifyAdministrator({
+      event: "transaction_matched",
+      orderId: notice.orderId,
+      entityId: paymentId,
+      summary: `Order ${notice.reference}: a ${notice.amount} ${notice.currency} payment was verified.`,
+      detail: {
+        gatewayReference: notice.gatewayReference,
+        verificationMethod: notice.verificationMethod,
+      },
     });
   }
 }
@@ -359,28 +575,47 @@ export async function setPaymentStatus(
   actorId?: string | null,
   detail?: Record<string, unknown>,
 ): Promise<void> {
-  const payment = await prisma.payment.findUnique({ where: { id: paymentId } });
-  if (!payment) throw new PaymentServiceError("That payment does not exist.");
-
-  const next = assertPaymentTransition(payment.status, status);
-
-  await prisma.payment.update({ where: { id: paymentId }, data: { status: next } });
-
-  await writeAuditLog({
-    entityType: "Payment",
-    entityId: paymentId,
-    orderId: payment.orderId,
-    action: `payment.${next.toLowerCase()}`,
-    actorId: actorId ?? null,
-    detail: { from: payment.status, to: next, ...(detail ?? {}) },
+  const located = await prisma.payment.findUnique({
+    where: { id: paymentId },
+    select: { orderId: true },
   });
+  if (!located) throw new PaymentServiceError("That payment does not exist.");
 
-  if (next === "MANUAL_REVIEW_REQUIRED") {
+  let notify = false;
+  try {
+    await withOrderWriteLock(located.orderId, async (tx) => {
+      const payment = await tx.payment.findUnique({ where: { id: paymentId } });
+      if (!payment) throw new PaymentServiceError("That payment does not exist.");
+      if (payment.status === status) return;
+
+      const next = assertPaymentTransition(payment.status, status);
+      await tx.payment.update({ where: { id: paymentId }, data: { status: next } });
+      await writeAuditLog(
+        {
+          entityType: "Payment",
+          entityId: paymentId,
+          orderId: payment.orderId,
+          action: `payment.${next.toLowerCase()}`,
+          actorId: actorId ?? null,
+          detail: { from: payment.status, to: next, ...(detail ?? {}) },
+        },
+        tx,
+      );
+      notify = next === "MANUAL_REVIEW_REQUIRED";
+    });
+  } catch (error) {
+    if (error instanceof OrderLockError) {
+      throw new PaymentServiceError("That payment does not exist.");
+    }
+    throw error;
+  }
+
+  if (notify) {
     await notifyAdministrator({
       event: "manual_review_required",
-      orderId: payment.orderId,
+      orderId: located.orderId,
       entityId: paymentId,
-      summary: `Order ${payment.orderId}: a payment needs manual review.`,
+      summary: `Order ${located.orderId}: a payment needs manual review.`,
       detail,
     });
   }
@@ -444,10 +679,6 @@ export async function collectUnmatchedTransactions(): Promise<ReconciliationTran
     matchedOrderId: row.matchedOrderId,
     matchedPaymentId: row.matchedPaymentId,
   }));
-}
-
-function hashBuffer(buffer: Buffer): string {
-  return createHash("sha256").update(buffer).digest("hex");
 }
 
 function sanitizeFilename(filename: string): string {

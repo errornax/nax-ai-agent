@@ -11,9 +11,11 @@
  * assign such a task to an agent in the first place.
  */
 
+import { employeeDisplayName } from "@/lib/employees/display-name";
 import { prisma } from "@/lib/prisma";
 import { writeAuditLog } from "@/lib/audit";
 import { logger } from "@/lib/logger";
+import { syncEmployeeDuty } from "@/lib/workflow/order-intake";
 
 export const TASK_STATUSES = [
   "pending",
@@ -80,6 +82,13 @@ export const UNROUTED_TASK_KIND: TaskKind = "answer_question";
  */
 export function isTaskKind(value: unknown): value is TaskKind {
   return typeof value === "string" && (TASK_KINDS as readonly string[]).includes(value);
+}
+
+/**
+ * Whether an agent is forbidden from starting this kind of task.
+ */
+export function isHumanOnlyTaskKind(kind: string | null | undefined): boolean {
+  return isTaskKind(kind) && (HUMAN_ONLY_TASK_KINDS as readonly string[]).includes(kind);
 }
 
 /**
@@ -157,6 +166,12 @@ export async function startTask(taskId: string, employeeId: string) {
     throw new TaskError("The task has been cancelled.");
   }
 
+  if (isHumanOnlyTaskKind(task.kind)) {
+    throw new TaskError(
+      "This task is reserved for a human administrator and cannot be started by an agent.",
+    );
+  }
+
   const employee = await prisma.employee.findUnique({
     where: { id: employeeId },
     select: { name: true, role: true },
@@ -175,10 +190,7 @@ export async function startTask(taskId: string, employeeId: string) {
     },
   });
 
-  await prisma.employee.update({
-    where: { id: employeeId },
-    data: { agentStatus: "working", currentTask: task.title },
-  });
+  await syncEmployeeDuty(employeeId);
 
   await writeAuditLog({
     entityType: "Task",
@@ -186,7 +198,11 @@ export async function startTask(taskId: string, employeeId: string) {
     orderId: task.orderId,
     action: "task.started",
     actorId: employeeId,
-    detail: { title: task.title, employee: employee.name, role: employee.role },
+    detail: {
+      title: task.title,
+      employee: employeeDisplayName(employee.role, "en", employee.name),
+      role: employee.role,
+    },
   });
 
   return updated;
@@ -214,20 +230,23 @@ export async function completeTask(taskId: string, outcome: { result: string; fa
   });
 
   if (task.employeeId) {
-    // The employee goes back to idle, unless it has another task running.
-    const remaining = await prisma.task.count({
-      where: {
-        employeeId: task.employeeId,
-        status: "in_progress",
-        id: { not: taskId },
-      },
-    });
-
-    if (remaining === 0) {
-      await prisma.employee.update({
-        where: { id: task.employeeId },
-        data: { agentStatus: "idle", currentTask: null },
+    if (outcome.failed) {
+      const remaining = await prisma.task.count({
+        where: {
+          employeeId: task.employeeId,
+          status: { in: ["pending", "assigned", "in_progress", "blocked"] },
+        },
       });
+      if (remaining === 0) {
+        await prisma.employee.update({
+          where: { id: task.employeeId },
+          data: { agentStatus: "error", currentTask: task.title },
+        });
+      } else {
+        await syncEmployeeDuty(task.employeeId);
+      }
+    } else {
+      await syncEmployeeDuty(task.employeeId);
     }
   }
 
@@ -241,6 +260,134 @@ export async function completeTask(taskId: string, outcome: { result: string; fa
   });
 
   return updated;
+}
+
+export interface AdvisoryRecord {
+  output: string;
+  executionMode: "demo" | "live";
+  provider: string;
+  model: string;
+  providerContacted: boolean;
+  kind: string;
+  agent: string;
+}
+
+/**
+ * Store an advisory model answer.
+ *
+ * The existing statuses have no value that means "advice recorded". The row
+ * stays `blocked`, which is already in the vocabulary, and the result says
+ * the business action was not taken. The task is not marked completed or
+ * failed.
+ */
+export async function recordAdvisoryResult(taskId: string, advisory: AdvisoryRecord) {
+  const task = await prisma.task.findUnique({ where: { id: taskId } });
+
+  if (!task) {
+    throw new TaskError("The task was not found.");
+  }
+
+  const updated = await prisma.task.update({
+    where: { id: taskId },
+    data: {
+      status: "blocked",
+      result: JSON.stringify({
+        outcome: "advisory",
+        businessActionTaken: false,
+        kind: advisory.kind,
+        agent: advisory.agent,
+        executionMode: advisory.executionMode,
+        provider: advisory.provider,
+        model: advisory.model,
+        providerContacted: advisory.providerContacted,
+        executionStatus: "succeeded",
+        output: advisory.output,
+      }),
+    },
+  });
+
+  await releaseEmployee(task.employeeId, taskId);
+
+  await writeAuditLog({
+    entityType: "Task",
+    entityId: taskId,
+    orderId: task.orderId,
+    action: "task.advisory_recorded",
+    actorId: task.employeeId,
+    detail: {
+      title: task.title,
+      executionMode: advisory.executionMode,
+      provider: advisory.provider,
+      model: advisory.model,
+      providerContacted: advisory.providerContacted,
+      businessActionTaken: false,
+    },
+  });
+
+  return updated;
+}
+
+/**
+ * Stop a restricted task before an agent starts it.
+ */
+export async function blockRestrictedTask(
+  taskId: string,
+  input: { reason: string; employeeId?: string | null },
+) {
+  const task = await prisma.task.findUnique({ where: { id: taskId } });
+
+  if (!task) {
+    throw new TaskError("The task was not found.");
+  }
+
+  const updated = await prisma.task.update({
+    where: { id: taskId },
+    data: {
+      status: "blocked",
+      employeeId: input.employeeId ?? task.employeeId,
+      result: JSON.stringify({
+        outcome: "restricted",
+        businessActionTaken: false,
+        reason: input.reason,
+      }),
+    },
+  });
+
+  await writeAuditLog({
+    entityType: "Task",
+    entityId: taskId,
+    orderId: task.orderId,
+    action: "task.restricted_blocked",
+    actorId: input.employeeId ?? task.employeeId,
+    detail: {
+      kind: task.kind,
+      reason: input.reason,
+      businessActionTaken: false,
+    },
+  });
+
+  logger.info("Restricted task blocked", { taskId, kind: task.kind });
+
+  return updated;
+}
+
+async function releaseEmployee(employeeId: string | null, taskId: string) {
+  if (!employeeId) return;
+
+  const remaining = await prisma.task.count({
+    where: {
+      employeeId,
+      status: "in_progress",
+      id: { not: taskId },
+    },
+  });
+
+  if (remaining === 0) {
+    await prisma.employee.update({
+      where: { id: employeeId },
+      data: { agentStatus: "idle", currentTask: null },
+    });
+  }
 }
 
 /**

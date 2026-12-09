@@ -8,8 +8,16 @@
  * same statement can never be counted twice.
  */
 
+import { moneyString } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
 import { writeAuditLog } from "@/lib/audit";
+import {
+  lockBankTransactionRow,
+  OrderLockError,
+  withBankTransactionLock,
+  withOrderWriteLock,
+} from "@/lib/services/order-write-lock";
+import { canTransitionPayment } from "@/lib/workflow/payment-verification";
 import { logger } from "@/lib/logger";
 import { hashStatement, parseStatement } from "@/lib/workflow/statement-parser";
 import { isDuplicateTransaction } from "@/lib/workflow/reconciliation";
@@ -43,139 +51,134 @@ export async function importStatement(
   actorId?: string | null,
 ): Promise<ImportResult> {
   const fileHash = hashStatement(content);
-
-  const existingBatch = await prisma.importBatch.findUnique({ where: { fileHash } });
-  if (existingBatch) {
-    throw new ImportError(
-      `This exact file has already been imported on ${existingBatch.createdAt.toISOString().slice(0, 10)}. ` +
-        `A statement may only be imported once.`,
-    );
-  }
-
+  // Rows that cannot be parsed are reported and are not inserted. The rows
+  // that can be parsed, the batch counts and the audit commit together.
+  // This is one transaction per file, not a partial commit of later rows.
+  // Two different files imported at the same time are not serialised against
+  // each other. The same file is rejected by the unique file hash.
   const parsed = parseStatement(content);
 
-  const batch = await prisma.importBatch.create({
-    data: {
-      filename,
-      fileHash,
-      rowCount: parsed.totalRows,
-      status: "completed",
-      importedById: actorId ?? null,
-    },
-  });
+  const result = await prisma.$transaction(
+    async (tx) => {
+      const existingBatch = await tx.importBatch.findUnique({ where: { fileHash } });
+      if (existingBatch) {
+        throw new ImportError(
+          `This exact file has already been imported on ${existingBatch.createdAt.toISOString().slice(0, 10)}. ` +
+            `A statement may only be imported once.`,
+        );
+      }
 
-  // Every transaction already in the database, used to detect duplicates
-  // that arrive in a different file.
-  const existingTransactions = await prisma.bankTransaction.findMany({
-    select: {
-      id: true,
-      transactionReference: true,
-      amount: true,
-      currency: true,
-      direction: true,
-      valueDate: true,
-      counterparty: true,
-      status: true,
-      matchedOrderId: true,
-      matchedPaymentId: true,
-      accountIdentifier: true,
-      transferReference: true,
-    },
-  });
-
-  let imported = 0;
-  let duplicates = 0;
-
-  for (const row of parsed.rows) {
-    const duplicate = isDuplicateTransaction(
-      {
-        id: "",
-        transactionReference: row.transactionReference,
-        accountIdentifier: row.accountIdentifier,
-        amount: row.amount,
-        currency: row.currency,
-        direction: row.direction,
-        valueDate: row.valueDate,
-        counterparty: row.counterparty,
-        transferReference: row.transferReference,
-        status: "UNMATCHED",
-      },
-      existingTransactions,
-    );
-
-    if (duplicate) {
-      duplicates += 1;
-      await prisma.bankTransaction.create({
+      const batch = await tx.importBatch.create({
         data: {
-          importBatchId: batch.id,
-          transactionReference: row.transactionReference,
-          accountIdentifier: row.accountIdentifier,
-          amount: row.amount,
-          currency: row.currency,
-          direction: row.direction,
-          valueDate: row.valueDate,
-          counterparty: row.counterparty,
-          transferReference: row.transferReference,
-          status: "DUPLICATE",
-          anomalyReason: "This transaction was already imported.",
+          filename,
+          fileHash,
+          rowCount: parsed.totalRows,
+          status: "completed",
+          importedById: actorId ?? null,
         },
       });
-      continue;
-    }
 
-    await prisma.bankTransaction.create({
-      data: {
-        importBatchId: batch.id,
-        transactionReference: row.transactionReference,
-        accountIdentifier: row.accountIdentifier,
-        amount: row.amount,
-        currency: row.currency,
-        direction: row.direction,
-        valueDate: row.valueDate,
-        counterparty: row.counterparty,
-        transferReference: row.transferReference,
-        status: "UNMATCHED",
-      },
-    });
+      const existingTransactions = await tx.bankTransaction.findMany({
+        select: {
+          id: true,
+          transactionReference: true,
+          amount: true,
+          currency: true,
+          direction: true,
+          valueDate: true,
+          counterparty: true,
+          status: true,
+          matchedOrderId: true,
+          matchedPaymentId: true,
+          accountIdentifier: true,
+          transferReference: true,
+        },
+      });
 
-    imported += 1;
-  }
+      let imported = 0;
+      let duplicates = 0;
 
-  await prisma.importBatch.update({
-    where: { id: batch.id },
-    data: { importedCount: imported, duplicateCount: duplicates },
-  });
+      for (const row of parsed.rows) {
+        const amount = moneyString(row.amount);
+        const duplicate = isDuplicateTransaction(
+          {
+            id: "",
+            transactionReference: row.transactionReference,
+            accountIdentifier: row.accountIdentifier,
+            amount,
+            currency: row.currency,
+            direction: row.direction,
+            valueDate: row.valueDate,
+            counterparty: row.counterparty,
+            transferReference: row.transferReference,
+            status: "UNMATCHED",
+          },
+          existingTransactions,
+        );
 
-  await writeAuditLog({
-    entityType: "ImportBatch",
-    entityId: batch.id,
-    action: "statement.imported",
-    actorId: actorId ?? null,
-    detail: {
-      filename,
-      fileHash,
-      totalRows: parsed.totalRows,
-      imported,
-      duplicates,
-      parseErrors: parsed.errors.length,
+        await tx.bankTransaction.create({
+          data: {
+            importBatchId: batch.id,
+            transactionReference: row.transactionReference,
+            accountIdentifier: row.accountIdentifier,
+            amount,
+            currency: row.currency,
+            direction: row.direction,
+            valueDate: row.valueDate,
+            counterparty: row.counterparty,
+            transferReference: row.transferReference,
+            status: duplicate ? "DUPLICATE" : "UNMATCHED",
+            anomalyReason: duplicate ? "This transaction was already imported." : null,
+          },
+        });
+
+        if (duplicate) duplicates += 1;
+        else imported += 1;
+      }
+
+      await tx.importBatch.update({
+        where: { id: batch.id },
+        data: { importedCount: imported, duplicateCount: duplicates },
+      });
+
+      await writeAuditLog(
+        {
+          entityType: "ImportBatch",
+          entityId: batch.id,
+          action: "statement.imported",
+          actorId: actorId ?? null,
+          detail: {
+            filename,
+            fileHash,
+            totalRows: parsed.totalRows,
+            imported,
+            duplicates,
+            parseErrors: parsed.errors.length,
+          },
+        },
+        tx,
+      );
+
+      return {
+        batchId: batch.id,
+        imported,
+        duplicates,
+        errors: parsed.errors.map((error) => ({ row: error.row, reason: error.reason })),
+        detectedColumns: parsed.detectedColumns,
+        totalRows: parsed.totalRows,
+      };
     },
-  });
+    { maxWait: 8_000, timeout: 20_000 },
+  );
 
   logger.info("Bank statement imported", {
-    batchId: batch.id,
-    imported,
-    duplicates,
-    errors: parsed.errors.length,
+    batchId: result.batchId,
+    imported: result.imported,
+    duplicates: result.duplicates,
+    errors: result.errors.length,
   });
 
-  return {
-    batchId: batch.id,
-    imported,
-    duplicates,
-    errors: parsed.errors.map((error) => ({ row: error.row, reason: error.reason })),
-    detectedColumns: parsed.detectedColumns,
-    totalRows: parsed.totalRows,
-  };
+  return result;
 }
 
 /**
@@ -196,56 +199,132 @@ export async function applyMatchProposals(
   let needsReview = 0;
 
   for (const proposal of proposals) {
-    if (proposal.status === "MATCHED" && proposal.matchedPaymentId) {
-      await prisma.bankTransaction.update({
-        where: { id: proposal.transactionId },
-        data: {
-          status: "MATCHED",
-          matchedPaymentId: proposal.matchedPaymentId,
-          matchedOrderId: proposal.matchedOrderId ?? null,
-          anomalyReason: proposal.anomalyReason ?? null,
-        },
-      });
-
-      await prisma.payment.update({
-        where: { id: proposal.matchedPaymentId },
-        data: { status: "UNDER_VERIFICATION" },
-      });
-
-      await writeAuditLog({
-        entityType: "BankTransaction",
-        entityId: proposal.transactionId,
-        action: "transaction.matched",
-        actorId: actorId ?? null,
-        detail: {
-          paymentId: proposal.matchedPaymentId,
-          orderId: proposal.matchedOrderId,
-          reason: proposal.reason,
-        },
-      });
-
-      matched += 1;
-      continue;
-    }
-
-    await prisma.bankTransaction.update({
-      where: { id: proposal.transactionId },
-      data: {
-        status: proposal.status === "NEEDS_REVIEW" ? "NEEDS_REVIEW" : "UNMATCHED",
-        anomalyReason: proposal.anomalyReason ?? null,
-      },
-    });
-
-    await writeAuditLog({
-      entityType: "BankTransaction",
-      entityId: proposal.transactionId,
-      action: "transaction.review_required",
-      actorId: actorId ?? null,
-      detail: { reason: proposal.reason },
-    });
-
-    needsReview += 1;
+    const outcome = await applyOneProposal(proposal, actorId);
+    if (outcome === "matched") matched += 1;
+    if (outcome === "review") needsReview += 1;
   }
 
   return { matched, needsReview };
+}
+
+async function applyOneProposal(
+  proposal: {
+    transactionId: string;
+    status: string;
+    matchedPaymentId?: string | null;
+    matchedOrderId?: string | null;
+    reason: string;
+    anomalyReason?: string | null;
+  },
+  actorId?: string | null,
+): Promise<"matched" | "review" | "duplicate"> {
+  if (proposal.status === "MATCHED" && proposal.matchedPaymentId) {
+    const paymentId = proposal.matchedPaymentId;
+    const payment = await prisma.payment.findUnique({
+      where: { id: paymentId },
+      select: { orderId: true },
+    });
+    const orderId = proposal.matchedOrderId ?? payment?.orderId ?? null;
+    if (!orderId) {
+      throw new ImportError("A matched payment must belong to an order.");
+    }
+
+    try {
+      return await withOrderWriteLock(orderId, async (tx) => {
+        await lockBankTransactionRow(tx, proposal.transactionId);
+        const bank = await tx.bankTransaction.findUnique({ where: { id: proposal.transactionId } });
+        if (!bank) throw new ImportError("That bank transaction does not exist.");
+
+        if (bank.status === "MATCHED" && bank.matchedPaymentId === paymentId) {
+          return "duplicate";
+        }
+        if (bank.status === "MATCHED") {
+          throw new ImportError("That bank transaction is already matched to a different payment.");
+        }
+
+        const currentPayment = await tx.payment.findUnique({ where: { id: paymentId } });
+        if (!currentPayment || currentPayment.orderId !== orderId) {
+          throw new ImportError("That payment does not belong to the matched order.");
+        }
+
+        await tx.bankTransaction.update({
+          where: { id: proposal.transactionId },
+          data: {
+            status: "MATCHED",
+            matchedPaymentId: paymentId,
+            matchedOrderId: orderId,
+            anomalyReason: proposal.anomalyReason ?? null,
+          },
+        });
+
+        if (currentPayment.status !== "UNDER_VERIFICATION") {
+          if (!canTransitionPayment(currentPayment.status, "UNDER_VERIFICATION")) {
+            throw new ImportError(
+              `The payment is "${currentPayment.status}" and cannot move into verification.`,
+            );
+          }
+          await tx.payment.update({
+            where: { id: currentPayment.id },
+            data: { status: "UNDER_VERIFICATION" },
+          });
+        }
+
+        await writeAuditLog(
+          {
+            entityType: "BankTransaction",
+            entityId: proposal.transactionId,
+            orderId,
+            action: "transaction.matched",
+            actorId: actorId ?? null,
+            detail: {
+              paymentId,
+              orderId,
+              reason: proposal.reason,
+            },
+          },
+          tx,
+        );
+        return "matched";
+      });
+    } catch (error) {
+      if (error instanceof OrderLockError) {
+        throw new ImportError("That bank transaction does not exist.");
+      }
+      throw error;
+    }
+  }
+
+  try {
+    await withBankTransactionLock(proposal.transactionId, async (tx) => {
+      const bank = await tx.bankTransaction.findUnique({ where: { id: proposal.transactionId } });
+      if (!bank) throw new ImportError("That bank transaction does not exist.");
+      const next = proposal.status === "NEEDS_REVIEW" ? "NEEDS_REVIEW" : "UNMATCHED";
+      if (bank.status === next) return;
+
+      await tx.bankTransaction.update({
+        where: { id: proposal.transactionId },
+        data: {
+          status: next,
+          anomalyReason: proposal.anomalyReason ?? null,
+        },
+      });
+      await writeAuditLog(
+        {
+          entityType: "BankTransaction",
+          entityId: proposal.transactionId,
+          action: "transaction.review_required",
+          actorId: actorId ?? null,
+          detail: { reason: proposal.reason },
+        },
+        tx,
+      );
+    });
+  } catch (error) {
+    if (error instanceof OrderLockError) {
+      throw new ImportError("That bank transaction does not exist.");
+    }
+    throw error;
+  }
+
+  return "review";
 }

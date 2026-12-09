@@ -1,12 +1,16 @@
 import { prisma } from "@/lib/prisma";
+import { formatMoney } from "@/lib/i18n/format";
+import { getCopy } from "@/lib/i18n/copy";
+import { orderStatusLabel } from "@/lib/i18n/labels";
 import { requireSession } from "@/modules/auth/guards";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { OrderFilters } from "@/components/orders/OrderFilters";
+import { subscriptionStageOf } from "@/lib/services/subscription-handoff";
+import { isPlanSku, type SaleStage } from "@/lib/workflow/subscription-sale";
 import {
   HAPPY_PATH,
-  STATUS_LABELS,
   isFailureStatus,
   type OrderStatus,
 } from "@/lib/workflow/order-state-machine";
@@ -15,8 +19,17 @@ import type { BadgeTone } from "@/components/ui/StatusBadge";
 export const dynamic = "force-dynamic";
 
 interface OrdersPageProps {
-  searchParams: Promise<{ q?: string; status?: string }>;
+  searchParams: Promise<{ q?: string; status?: string; queue?: string }>;
 }
+
+const QUEUE_STAGES: Record<string, SaleStage[]> = {
+  pending: ["PENDING_PAYMENT"],
+  receipt: ["RECEIPT_UPLOADED"],
+  review: ["PAYMENT_UNDER_REVIEW"],
+  rejected: ["PAYMENT_REJECTED"],
+  paid: ["PAYMENT_CONFIRMED", "ACTIVATION_PREPARATION", "READY_FOR_DELIVERY"],
+  delivered: ["DELIVERED", "DELIVERY_FAILED"],
+};
 
 function orderTone(status: string): BadgeTone {
   if (isFailureStatus(status)) {
@@ -32,16 +45,19 @@ function orderTone(status: string): BadgeTone {
 
 export default async function OrdersPage({ searchParams }: OrdersPageProps) {
   await requireSession();
+  const { locale, t } = await getCopy();
 
   const params = await searchParams;
   const query = params.q?.trim() ?? "";
   const status = params.status?.trim() ?? "";
+  const queue = params.queue?.trim() ?? "";
 
   const orders = await prisma.order.findMany({
     include: {
       customer: true,
-      items: true,
-      payments: { orderBy: { createdAt: "desc" }, take: 1 },
+      items: { include: { product: { select: { sku: true } } } },
+      payments: { orderBy: { createdAt: "desc" }, take: 1, include: { receipts: { select: { id: true } } } },
+      handoff: { select: { status: true, emailStatus: true } },
     },
     where: {
       ...(status ? { status } : {}),
@@ -58,37 +74,63 @@ export default async function OrdersPage({ searchParams }: OrdersPageProps) {
     orderBy: { createdAt: "desc" },
   });
 
+  const visible = orders.filter((order) => {
+    const stages = QUEUE_STAGES[queue];
+    if (!stages) return true;
+    if (!order.items.some((item) => isPlanSku(item.product.sku))) return false;
+    const stage = subscriptionStageOf(order);
+    return stages.includes(stage);
+  });
+
   return (
     <div>
       <PageHeader
-        title="Orders"
-        description="Every order passes through the audited workflow state machine. No order can skip an administrator gate."
-        breadcrumbs={[{ label: "Orders" }]}
+        title={t("orders.title")}
+        description={t("page.orders.subtitle")}
+        breadcrumbs={[{ label: t("nav.orders") }]}
         actions={
           <span className="nexus-badge text-[var(--nx-text-muted)]">
-            {orders.length} order{orders.length === 1 ? "" : "s"}
+            {visible.length} order{visible.length === 1 ? "" : "s"}
           </span>
         }
       />
 
+      <nav className="mb-4 flex flex-wrap gap-2 text-sm">
+        {(
+          [
+            ["", "sale.queue.all"],
+            ["pending", "sale.queue.pending"],
+            ["receipt", "sale.queue.receipt"],
+            ["review", "sale.queue.review"],
+            ["rejected", "sale.queue.rejected"],
+            ["paid", "sale.queue.paid"],
+            ["delivered", "sale.queue.delivered"],
+          ] as const
+        ).map(([value, key]) => (
+          <a
+            key={key}
+            href={value ? `/orders?queue=${value}` : "/orders"}
+            className="rounded-full border border-[var(--nx-border)] px-3 py-1 text-[var(--nx-text-secondary)] hover:text-[var(--nx-text)]"
+          >
+            {t(key)}
+          </a>
+        ))}
+      </nav>
+
       <div className="mb-4">
-        <OrderFilters statuses={HAPPY_PATH.map((s) => ({ value: s, label: STATUS_LABELS[s as OrderStatus] }))} />
+        <OrderFilters statuses={HAPPY_PATH.map((s) => ({ value: s, label: orderStatusLabel(locale, s) }))} />
       </div>
 
-      {orders.length === 0 ? (
+      {visible.length === 0 ? (
         <div className="nx-panel">
           <EmptyState
-            title="No orders found"
-            description={
-              query || status
-                ? "No order matches the current filter."
-                : "Orders appear here once customers place them."
-            }
+            title={t("orders.empty.title")}
+            description={query || status ? t("orders.notFound") : t("orders.empty.description")}
           />
         </div>
       ) : (
         <div className="space-y-3">
-          {orders.map((order) => {
+          {visible.map((order) => {
             const stageIndex = HAPPY_PATH.indexOf(order.status as OrderStatus);
 
             return (
@@ -103,7 +145,7 @@ export default async function OrdersPage({ searchParams }: OrdersPageProps) {
                         {order.reference}
                       </a>
                       <StatusBadge tone={orderTone(order.status)} dot>
-                        {STATUS_LABELS[order.status as OrderStatus] ?? order.status}
+                        {orderStatusLabel(locale, order.status)}
                       </StatusBadge>
                     </div>
                     <p className="mt-1 text-xs text-[var(--nx-text-muted)]">
@@ -113,14 +155,14 @@ export default async function OrdersPage({ searchParams }: OrdersPageProps) {
 
                   <div className="text-end">
                     <p className="text-sm font-semibold tabular-nums text-[var(--nx-text)]">
-                      {order.totalAmount.toFixed(2)} {order.currency}
+                      {formatMoney(locale, order.totalAmount, order.currency)}
                     </p>
                     <p className="mt-0.5 text-xs text-[var(--nx-text-subtle)]">
                       {order.payments[0]
                         ? order.payments[0].provider === "urpay"
-                          ? "urpay transfer"
-                          : "Al Rajhi Bank transfer"
-                        : "No payment recorded"}
+                          ? t("store.pay.urpay")
+                          : t("store.pay.alrajhi")
+                        : t("common.none")}
                     </p>
                   </div>
                 </div>
@@ -131,7 +173,7 @@ export default async function OrdersPage({ searchParams }: OrdersPageProps) {
                     {HAPPY_PATH.map((step, index) => (
                       <span
                         key={step}
-                        title={STATUS_LABELS[step as OrderStatus]}
+                        title={orderStatusLabel(locale, step)}
                         className={`h-1 flex-1 rounded-full ${
                           index <= stageIndex
                             ? isFailureStatus(order.status)

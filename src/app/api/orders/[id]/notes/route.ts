@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { addInternalNote } from "@/lib/services/order-service";
-import { requireSession } from "@/modules/auth/guards";
+import { enforceApiPermission } from "@/modules/auth/guards";
 import { validateCsrfPair, readCsrfCookie } from "@/modules/auth/csrf";
 import { CSRF_HEADER_NAME } from "@/modules/auth/session";
 
@@ -11,7 +11,10 @@ const NoteSchema = z.object({
 });
 
 /**
- * Add an internal note to an order. Notes are staff-only.
+ * Add an internal note to an order.
+ *
+ * Any signed-in session is not enough. The caller must hold `orders.update`,
+ * so a read-only account cannot change an order.
  */
 export async function POST(
   request: Request,
@@ -26,7 +29,9 @@ export async function POST(
     return Response.json({ error: "Invalid request token." }, { status: 403 });
   }
 
-  const session = await requireSession();
+  const auth = await enforceApiPermission("orders.update");
+  if (auth instanceof Response) return auth;
+  const session = auth;
 
   const { id } = await params;
   const body = await request.json().catch(() => null);

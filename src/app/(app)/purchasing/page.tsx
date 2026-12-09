@@ -1,4 +1,6 @@
+import { moneyString } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
+import { getCopy } from "@/lib/i18n/copy";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { requirePermission } from "@/modules/auth/guards";
 import { listPurchaseRequests } from "@/lib/services/procurement-service";
@@ -18,6 +20,7 @@ export const dynamic = "force-dynamic";
  */
 export default async function PurchasingPage() {
   await requirePermission("purchases.view");
+  const { t } = await getCopy();
 
   const [requests, supplier, candidateOrders, allProducts] = await Promise.all([
     listPurchaseRequests(),
@@ -52,14 +55,14 @@ export default async function PurchasingPage() {
       name: product.name,
       sku: product.sku,
       externalProductId: product.sku,
-      latestPrice: priceByExternalId.get(product.sku) ?? product.unitPrice,
+      latestPrice: moneyString(priceByExternalId.get(product.sku) ?? product.unitPrice),
       currency: product.currency,
     }));
 
   const orders = candidateOrders.map((order) => ({
     id: order.id,
     reference: order.reference,
-    totalAmount: order.totalAmount,
+    totalAmount: moneyString(order.totalAmount),
     currency: order.currency,
     customerName: order.customer.name,
     items: order.items.map((item) => ({
@@ -67,16 +70,16 @@ export default async function PurchasingPage() {
       productId: item.productId,
       name: item.name,
       quantity: item.quantity,
-      unitPrice: item.unitPrice,
+      unitPrice: moneyString(item.unitPrice),
     })),
   }));
 
   return (
     <div>
       <PageHeader
-        title="Purchasing"
-        description="Purchase requests raised against approved customer orders. The cost, the expected margin and the approval state are shown for every request."
-        breadcrumbs={[{ label: "Purchasing" }]}
+        title={t("page.purchasing.title")}
+        description={t("page.purchasing.subtitle")}
+        breadcrumbs={[{ label: t("nav.purchasing") }]}
         actions={
           <span className="nexus-badge text-[var(--nx-text-muted)]">
             {requests.length} request{requests.length === 1 ? "" : "s"}

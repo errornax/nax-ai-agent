@@ -1,290 +1,265 @@
 "use client";
 
-import { useMemo } from "react";
-import * as THREE from "three";
 import {
   DEPARTMENTS,
   OFFICE_BOUNDS,
   desksFor,
-  CONFERENCE_TABLE,
   type DepartmentArea,
 } from "@/lib/office/floor-plan";
-
-/**
- * The office architecture.
- *
- * The building, the partitions, the floors, the ceilings, the desks, the
- * chairs, the monitors and the meeting table. Every department is visually
- * distinguishable by its accent colour and its furniture.
- *
- * The scene is built from plain geometry with physically-based materials.
- * It contains no texture downloads and no model files, so it loads
- * immediately and needs no network access.
- */
-
-/** A shared set of geometries, built once and reused by every instance. */
-function useGeometries() {
-  return useMemo(
-    () => ({
-      box: new THREE.BoxGeometry(1, 1, 1),
-      cylinder: new THREE.CylinderGeometry(1, 1, 1, 20),
-      plane: new THREE.PlaneGeometry(1, 1),
-    }),
-    [],
-  );
-}
+import type { OfficeGeometries, OfficeMaterials } from "@/lib/office/geometry";
+import {
+  Boardroom,
+  BreakArea,
+  CollaborationArea,
+  Desk,
+  OfficeChair,
+  PottedPlant,
+  Reception,
+} from "@/components/office/OfficeFurniture";
 
 interface ArchitectureProps {
+  geometries: OfficeGeometries;
+  materials: OfficeMaterials;
   /** The department the camera is focused on, if any. */
   focusedDepartment?: string | null;
   /** Departments that are dimmed because another is focused. */
   dimmedDepartments?: string[];
+  /**
+   * Whether the roof is removed.
+   *
+   * A real building has a ceiling, but a ceiling hides everything when the
+   * camera looks down on the floor plate. In the cutaway the ceilings and
+   * the walls nearest the camera are hidden, the way an architectural model
+   * is shown.
+   */
+  cutaway?: boolean;
+  /**
+   * Whether the walls nearest the camera are dropped to the base rail.
+   *
+   * This is separate from the roof: when the camera walks into a room, the
+   * wall between the camera and the room still hides everything, even
+   * though the ceiling is back.
+   */
+  openWalls?: boolean;
 }
 
 /**
- * The floor slab of a department.
+ * The office architecture.
+ *
+ * A premium contemporary interior: a warm stone floor, plaster walls with a
+ * glazed band along the windowed side, oak and metal furniture, and a
+ * suspended ceiling with warm light panels.
+ *
+ * Every department is distinguishable by its furniture, its signage colour
+ * and its name on the wall. The scene is entirely procedural — no textures
+ * and no model files are downloaded.
+ */
+
+/**
+ * The floor of one department.
  */
 function DepartmentFloor({
   department,
   geometries,
+  materials,
 }: {
   department: DepartmentArea;
-  geometries: ReturnType<typeof useGeometries>;
+  geometries: OfficeGeometries;
+  materials: OfficeMaterials;
 }) {
   return (
     <mesh
       geometry={geometries.plane}
       rotation={[-Math.PI / 2, 0, 0]}
-      position={[department.x, 0.01, department.z]}
+      position={[department.x, 0.012, department.z]}
+      scale={[department.width, department.depth, 1]}
       receiveShadow
     >
-      <meshStandardMaterial
-        color="#1c212b"
-        roughness={0.75}
-        metalness={0.05}
-        polygonOffset
-        polygonOffsetFactor={-1}
+      <primitive
+        object={department.kind === "lounge" || department.kind === "reception"
+          ? materials.stone
+          : materials.stoneInset}
+        attach="material"
       />
     </mesh>
   );
 }
 
 /**
- * The walls around a department, with an optional glass partition.
+ * The walls of one department.
+ *
+ * A solid plaster wall on the outside, and a glazed partition with a solid
+ * base rail inside, so the office reads as a real floor plate rather than
+ * a grid of boxes.
  */
 function DepartmentWalls({
   department,
   geometries,
+  materials,
+  openWalls = false,
 }: {
   department: DepartmentArea;
-  geometries: ReturnType<typeof useGeometries>;
+  geometries: OfficeGeometries;
+  materials: OfficeMaterials;
+  openWalls?: boolean;
 }) {
   if (!department.enclosed) return null;
 
   const halfWidth = department.width / 2;
   const halfDepth = department.depth / 2;
-  const thickness = 0.12;
+  const thickness = 0.14;
+  const railHeight = 0.85;
 
   const walls = [
-    // Back wall.
     { x: department.x, z: department.z - halfDepth, w: department.width, d: thickness },
-    // Front wall.
     { x: department.x, z: department.z + halfDepth, w: department.width, d: thickness },
-    // Left wall.
     { x: department.x - halfWidth, z: department.z, w: thickness, d: department.depth },
-    // Right wall.
     { x: department.x + halfWidth, z: department.z, w: thickness, d: department.depth },
   ];
+
+  // In the cutaway the two walls nearest the camera are dropped to the
+  // height of the base rail, so the room is open to view while the plan
+  // still reads as a set of rooms.
+  const isNear = (wall: { x: number; z: number }) =>
+    openWalls && (wall.z > department.z || wall.x > department.x);
 
   return (
     <group>
       {walls.map((wall, index) => (
-        <mesh
-          key={index}
-          geometry={geometries.box}
-          position={[wall.x, department.height / 2, wall.z]}
-          scale={[wall.w, department.height, wall.d]}
-          castShadow
-          receiveShadow
-        >
-          {department.glass ? (
-            <meshPhysicalMaterial
-              color="#7dd3fc"
-              transparent
-              opacity={0.14}
-              roughness={0.05}
-              metalness={0}
-              transmission={0.6}
-              thickness={0.4}
-            />
+        <group key={index}>
+          {/* The solid base rail. */}
+          <mesh
+            geometry={geometries.box}
+            position={[wall.x, railHeight / 2, wall.z]}
+            scale={[wall.w, railHeight, wall.d]}
+            castShadow
+            receiveShadow
+          >
+            <primitive object={materials.plaster} attach="material" />
+          </mesh>
+
+          {isNear(wall) ? null : department.glass ? (
+            <>
+              {/* The glazed band above the rail. */}
+              <mesh
+                geometry={geometries.box}
+                position={[wall.x, railHeight + (department.height - railHeight) / 2, wall.z]}
+                scale={[wall.w, department.height - railHeight, wall.d * 0.4]}
+              >
+                <primitive object={materials.glass} attach="material" />
+              </mesh>
+              {/* The metal frame at the head of the glass. */}
+              <mesh
+                geometry={geometries.box}
+                position={[wall.x, department.height - 0.06, wall.z]}
+                scale={[wall.w, 0.12, wall.d]}
+              >
+                <primitive object={materials.metalDark} attach="material" />
+              </mesh>
+            </>
           ) : (
-            <meshStandardMaterial color="#2a303c" roughness={0.85} metalness={0.02} />
+            /* A solid plaster wall, with a shadow gap at the top. */
+            <mesh
+              geometry={geometries.box}
+              position={[wall.x, railHeight + (department.height - railHeight) / 2, wall.z]}
+              scale={[wall.w, department.height - railHeight, wall.d]}
+              castShadow
+              receiveShadow
+            >
+              <primitive object={materials.plaster} attach="material" />
+            </mesh>
           )}
-        </mesh>
+        </group>
       ))}
 
-      {/* A solid base rail under the glass, so the partition reads as a wall. */}
-      {department.glass && (
-        <mesh
-          geometry={geometries.box}
-          position={[department.x, 0.35, department.z + halfDepth]}
-          scale={[department.width, 0.7, thickness + 0.04]}
-          castShadow
-        >
-          <meshStandardMaterial color="#232936" roughness={0.9} />
+      {/* The department's name plate on the front wall. */}
+      <group position={[department.x, 2.15, department.z + halfDepth + 0.02]}>
+        <mesh geometry={geometries.box} scale={[Math.min(3.4, department.width - 2), 0.42, 0.04]}>
+          <primitive object={materials.oakDark} attach="material" />
         </mesh>
-      )}
-    </group>
-  );
-}
-
-/**
- * A desk with a monitor, a keyboard and a chair.
- */
-function Desk({
-  x,
-  z,
-  rotationY,
-  accent,
-  geometries,
-  focused,
-}: {
-  x: number;
-  z: number;
-  rotationY: number;
-  accent: string;
-  geometries: ReturnType<typeof useGeometries>;
-  focused: boolean;
-}) {
-  return (
-    <group position={[x, 0, z]} rotation={[0, rotationY, 0]}>
-      {/* Desktop */}
-      <mesh
-        geometry={geometries.box}
-        position={[0, 0.74, 0]}
-        scale={[1.7, 0.06, 0.85]}
-        castShadow
-        receiveShadow
-      >
-        <meshStandardMaterial color="#4b3f36" roughness={0.6} metalness={0.05} />
-      </mesh>
-
-      {/* Legs */}
-      {[-0.75, 0.75].map((offset) => (
-        <mesh
-          key={offset}
-          geometry={geometries.box}
-          position={[offset, 0.37, 0]}
-          scale={[0.06, 0.74, 0.7]}
-          castShadow
-        >
-          <meshStandardMaterial color="#2b303a" roughness={0.5} metalness={0.6} />
-        </mesh>
-      ))}
-
-      {/* Monitor */}
-      <group position={[0, 0.78, -0.22]}>
-        <mesh geometry={geometries.box} position={[0, 0.28, 0]} scale={[0.06, 0.24, 0.16]}>
-          <meshStandardMaterial color="#1a1e26" roughness={0.4} metalness={0.4} />
-        </mesh>
-        <mesh geometry={geometries.box} position={[0, 0.56, 0]} scale={[0.62, 0.36, 0.04]}>
-          <meshStandardMaterial color="#151920" roughness={0.35} metalness={0.3} />
-        </mesh>
-        {/* The screen itself, tinted with the department's accent colour. */}
-        <mesh geometry={geometries.box} position={[0, 0.56, 0.022]} scale={[0.56, 0.3, 0.006]}>
+        <mesh geometry={geometries.box} position={[0, 0, 0.025]} scale={[Math.min(3.2, department.width - 2.2), 0.3, 0.02]}>
           <meshStandardMaterial
-            color={accent}
-            emissive={accent}
-            emissiveIntensity={focused ? 0.45 : 0.2}
-            roughness={0.2}
+            color={department.accent}
+            emissive={department.accent}
+            emissiveIntensity={0.2}
+            roughness={0.55}
           />
         </mesh>
       </group>
-
-      {/* Keyboard */}
-      <mesh geometry={geometries.box} position={[0, 0.79, 0.2]} scale={[0.5, 0.02, 0.16]}>
-        <meshStandardMaterial color="#20252e" roughness={0.8} />
-      </mesh>
-
-      {/* Chair */}
-      <group position={[0, 0, 0.72]}>
-        <mesh
-          geometry={geometries.cylinder}
-          position={[0, 0.03, 0]}
-          scale={[0.28, 0.03, 0.28]}
-          castShadow
-        >
-          <meshStandardMaterial color="#1c2028" roughness={0.5} metalness={0.5} />
-        </mesh>
-        <mesh
-          geometry={geometries.cylinder}
-          position={[0, 0.24, 0]}
-          scale={[0.05, 0.24, 0.05]}
-          castShadow
-        >
-          <meshStandardMaterial color="#1c2028" roughness={0.5} metalness={0.5} />
-        </mesh>
-        <mesh
-          geometry={geometries.box}
-          position={[0, 0.48, 0]}
-          scale={[0.46, 0.46, 0.07]}
-          castShadow
-        >
-          <meshStandardMaterial color="#2f3644" roughness={0.85} />
-        </mesh>
-      </group>
     </group>
   );
 }
 
 /**
- * The conference room's table and chairs.
+ * The ceiling of one department, with a warm light panel.
  */
-function MeetingTable({ geometries }: { geometries: ReturnType<typeof useGeometries> }) {
-  const chairs = [
-    [-1.6, -1.1],
-    [0, -1.1],
-    [1.6, -1.1],
-    [-1.6, 1.1],
-    [0, 1.1],
-    [1.6, 1.1],
-    [-2.5, 0],
-    [2.5, 0],
-  ];
-
+function DepartmentCeiling({
+  department,
+  geometries,
+  materials,
+  focused,
+  cutaway = false,
+}: {
+  department: DepartmentArea;
+  geometries: OfficeGeometries;
+  materials: OfficeMaterials;
+  focused: boolean;
+  cutaway?: boolean;
+}) {
   return (
-    <group position={[CONFERENCE_TABLE.x, 0, CONFERENCE_TABLE.z]}>
-      <mesh
-        geometry={geometries.box}
-        position={[0, CONFERENCE_TABLE.height, 0]}
-        scale={[CONFERENCE_TABLE.width, 0.08, CONFERENCE_TABLE.depth]}
-        castShadow
-        receiveShadow
-      >
-        <meshStandardMaterial color="#4b3f36" roughness={0.55} metalness={0.05} />
-      </mesh>
+    <group>
+      {/* Everything that hangs at ceiling level is removed in the cutaway.
+          A ceiling, a light panel and an accent wash all sit between an
+          overhead camera and the room below, so they would hide the desks
+          and the people. With the roof off, the rooms are lit by the
+          scene's own lights instead. */}
+      {!cutaway && (
+        <>
+          <mesh
+            geometry={geometries.box}
+            position={[department.x, department.height + 0.06, department.z]}
+            scale={[department.width, 0.12, department.depth]}
+          >
+            <primitive object={materials.ceiling} attach="material" />
+          </mesh>
 
-      <mesh
-        geometry={geometries.box}
-        position={[0, CONFERENCE_TABLE.height / 2, 0]}
-        scale={[0.7, CONFERENCE_TABLE.height, 1.0]}
-        castShadow
-      >
-        <meshStandardMaterial color="#2b303a" roughness={0.5} metalness={0.6} />
-      </mesh>
+          {/* Recessed light panels. */}
+          {[-1, 1].map((row) => (
+            <mesh
+              key={row}
+              geometry={geometries.box}
+              position={[department.x, department.height - 0.04, department.z + row * (department.depth / 4)]}
+              scale={[department.width - 2.4, 0.05, 0.5]}
+            >
+              <primitive object={materials.lamp} attach="material" />
+            </mesh>
+          ))}
 
-      {chairs.map(([x, z], index) => (
-        <mesh
-          key={index}
-          geometry={geometries.box}
-          position={[x, 0.45, z]}
-          rotation={[0, z === 0 ? Math.PI / 2 : 0, 0]}
-          scale={[0.44, 0.06, 0.44]}
-          castShadow
-        >
-          <meshStandardMaterial color="#2f3644" roughness={0.85} />
-        </mesh>
-      ))}
+          {/* The department's accent cove: a slim lit reveal around the
+              edge of the ceiling, which is how an accent is built into a
+              real ceiling. It reads as a warm line of light rather than a
+              coloured lid over the room. */}
+          {[-1, 1].map((side) => (
+            <mesh
+              key={side}
+              geometry={geometries.box}
+              position={[
+                department.x,
+                department.height - 0.1,
+                department.z + side * (department.depth / 2 - 0.22),
+              ]}
+              scale={[department.width - 1.4, 0.06, 0.12]}
+            >
+              <meshStandardMaterial
+                color={department.accent}
+                emissive={department.accent}
+                emissiveIntensity={focused ? 0.9 : 0.35}
+                roughness={0.7}
+              />
+            </mesh>
+          ))}
+        </>
+      )}
     </group>
   );
 }
@@ -293,102 +268,223 @@ function MeetingTable({ geometries }: { geometries: ReturnType<typeof useGeometr
  * The whole office architecture.
  */
 export function OfficeArchitecture({
+  geometries,
+  materials,
   focusedDepartment,
   dimmedDepartments = [],
+  cutaway = false,
+  openWalls = false,
 }: ArchitectureProps) {
-  const geometries = useGeometries();
+  const dimmed = new Set(dimmedDepartments);
 
-  const dimmed = useMemo(() => new Set(dimmedDepartments), [dimmedDepartments]);
+  const halfWidth = OFFICE_BOUNDS.width / 2;
+  const halfDepth = OFFICE_BOUNDS.depth / 2;
+  const mullionCount = Math.max(4, Math.round((OFFICE_BOUNDS.width - 2) / 2.2));
+  const mullionSpan = (mullionCount - 1) * 2.05;
+
+  // In the cutaway the outer walls are reduced to a low parapet. The rooms
+  // stay enclosed as a plan, but an overhead camera can see into them.
+  const outerWallHeight = cutaway || openWalls ? 0.9 : OFFICE_BOUNDS.wallHeight;
 
   return (
     <group>
-      {/* The building's ground slab */}
+      {/* ---- The building shell ---- */}
       <mesh
         geometry={geometries.plane}
         rotation={[-Math.PI / 2, 0, 0]}
         position={[0, 0, 0]}
+        scale={[OFFICE_BOUNDS.width, OFFICE_BOUNDS.depth, 1]}
         receiveShadow
       >
-        <meshStandardMaterial color="#141821" roughness={0.9} metalness={0.02} />
+        <primitive object={materials.stone} attach="material" />
       </mesh>
 
-      {/* The outer walls */}
-      {(
-        [
-          { x: 0, z: -OFFICE_BOUNDS.depth / 2, w: OFFICE_BOUNDS.width, d: OFFICE_BOUNDS.wallThickness },
-          { x: 0, z: OFFICE_BOUNDS.depth / 2, w: OFFICE_BOUNDS.width, d: OFFICE_BOUNDS.wallThickness },
-          { x: -OFFICE_BOUNDS.width / 2, z: 0, w: OFFICE_BOUNDS.wallThickness, d: OFFICE_BOUNDS.depth },
-          { x: OFFICE_BOUNDS.width / 2, z: 0, w: OFFICE_BOUNDS.wallThickness, d: OFFICE_BOUNDS.depth },
-        ] as const
-      ).map((wall, index) => (
-        <mesh
-          key={index}
-          geometry={geometries.box}
-          position={[wall.x, OFFICE_BOUNDS.wallHeight / 2, wall.z]}
-          scale={[wall.w, OFFICE_BOUNDS.wallHeight, wall.d]}
-          castShadow
-          receiveShadow
-        >
-          <meshStandardMaterial color="#232936" roughness={0.9} metalness={0.02} />
-        </mesh>
-      ))}
+      {/* The outer walls. The north wall is glazed, which is where the
+          daylight comes from. */}
+      <mesh
+        geometry={geometries.box}
+        position={[0, outerWallHeight / 2, -halfDepth]}
+        scale={[OFFICE_BOUNDS.width, outerWallHeight, OFFICE_BOUNDS.wallThickness]}
+        castShadow
+        receiveShadow
+      >
+        <primitive object={materials.plaster} attach="material" />
+      </mesh>
 
-      {/* Departments */}
+      {/* The window band along the north wall. It needs a full-height
+          wall to sit in, so it is omitted in the cutaway. */}
+      {!cutaway && (
+        <>
+          <mesh
+            geometry={geometries.box}
+            position={[0, 2.1, -halfDepth + 0.02]}
+            scale={[OFFICE_BOUNDS.width - 3, 2.1, 0.06]}
+          >
+            <primitive object={materials.glass} attach="material" />
+          </mesh>
+          {Array.from({ length: mullionCount }, (_, index) => (
+            <mesh
+              key={index}
+              geometry={geometries.box}
+              position={[-mullionSpan / 2 + index * 2.05, 2.1, -halfDepth + 0.04]}
+              scale={[0.08, 2.1, 0.08]}
+            >
+              <primitive object={materials.metalDark} attach="material" />
+            </mesh>
+          ))}
+        </>
+      )}
+
+      {/* The other three walls. */}
+      <mesh
+        geometry={geometries.box}
+        position={[0, outerWallHeight / 2, halfDepth]}
+        scale={[OFFICE_BOUNDS.width, outerWallHeight, OFFICE_BOUNDS.wallThickness]}
+        castShadow
+        receiveShadow
+      >
+        <primitive object={materials.plaster} attach="material" />
+      </mesh>
+      <mesh
+        geometry={geometries.box}
+        position={[-halfWidth, outerWallHeight / 2, 0]}
+        scale={[OFFICE_BOUNDS.wallThickness, outerWallHeight, OFFICE_BOUNDS.depth]}
+        castShadow
+        receiveShadow
+      >
+        <primitive object={materials.plaster} attach="material" />
+      </mesh>
+      <mesh
+        geometry={geometries.box}
+        position={[halfWidth, outerWallHeight / 2, 0]}
+        scale={[OFFICE_BOUNDS.wallThickness, outerWallHeight, OFFICE_BOUNDS.depth]}
+        castShadow
+        receiveShadow
+      >
+        <primitive object={materials.plaster} attach="material" />
+      </mesh>
+
+      {/* The ceiling over the whole building. It is removed in the cutaway
+          so the floor plate is visible from above. */}
+      {!cutaway && (
+        <mesh
+          geometry={geometries.box}
+          position={[0, OFFICE_BOUNDS.wallHeight + 0.12, 0]}
+          scale={[OFFICE_BOUNDS.width, 0.12, OFFICE_BOUNDS.depth]}
+        >
+          <primitive object={materials.ceiling} attach="material" />
+        </mesh>
+      )}
+
+      {/* ---- The departments ---- */}
       {DEPARTMENTS.map((department) => {
         const isDimmed = dimmed.has(department.id);
         const isFocused = focusedDepartment === department.id;
 
         return (
           <group key={department.id} visible={!isDimmed}>
-            <DepartmentFloor department={department} geometries={geometries} />
-            <DepartmentWalls department={department} geometries={geometries} />
+            <DepartmentFloor
+              department={department}
+              geometries={geometries}
+              materials={materials}
+            />
+            <DepartmentWalls
+              department={department}
+              geometries={geometries}
+              materials={materials}
+              openWalls={openWalls}
+            />
+            <DepartmentCeiling
+              department={department}
+              geometries={geometries}
+              materials={materials}
+              focused={isFocused}
+              cutaway={cutaway}
+            />
 
-            {/* The department's accent strip along the front edge. */}
-            <mesh
-              geometry={geometries.box}
-              position={[department.x, 0.04, department.z + department.depth / 2 - 0.3]}
-              scale={[department.width - 1, 0.03, 0.08]}
-            >
-              <meshStandardMaterial
-                color={department.accent}
-                emissive={department.accent}
-                emissiveIntensity={isFocused ? 1.1 : 0.35}
-                roughness={0.4}
-              />
-            </mesh>
+            {department.id === "boardroom" && (
+              <Boardroom geometries={geometries} materials={materials} focused={isFocused} />
+            )}
 
-            {department.id === "conference" ? (
-              <MeetingTable geometries={geometries} />
-            ) : (
+            {department.id === "reception" && (
+              <Reception geometries={geometries} materials={materials} focused={isFocused} />
+            )}
+
+            {department.id === "break_area" && (
+              <BreakArea geometries={geometries} materials={materials} />
+            )}
+
+            {department.id === "collaboration" && (
+              <CollaborationArea geometries={geometries} materials={materials} />
+            )}
+
+            {/* The desks of an ordinary department. */}
+            {(department.kind === "workspace" && department.id !== "executive") &&
               desksFor(department).map((desk, index) => (
                 <Desk
                   key={index}
+                  geometries={geometries}
+                  materials={materials}
                   x={desk.x}
                   z={desk.z}
                   rotationY={desk.rotationY}
                   accent={department.accent}
-                  geometries={geometries}
                   focused={isFocused}
                 />
-              ))
-            )}
+              ))}
 
-            {/* A ceiling light panel over each department. */}
-            <mesh
-              geometry={geometries.box}
-              position={[department.x, department.height - 0.12, department.z]}
-              scale={[department.width - 2, 0.06, department.depth - 2]}
-            >
-              <meshStandardMaterial
-                color="#e8eef7"
-                emissive="#e8eef7"
-                emissiveIntensity={isFocused ? 0.9 : 0.45}
-                roughness={0.6}
-              />
-            </mesh>
+            {/* The executive's desk is larger and faces the window. */}
+            {department.id === "executive" &&
+              desksFor(department).map((desk) => (
+                <group key="exec">
+                  <Desk
+                    geometries={geometries}
+                    materials={materials}
+                    x={desk.x}
+                    z={desk.z}
+                    rotationY={desk.rotationY}
+                    accent={department.accent}
+                    focused={isFocused}
+                  />
+                  {/* Two guest chairs. They are seating, not workstations. */}
+                  {[-0.75, 0.75].map((offset) => (
+                    <OfficeChair
+                      key={offset}
+                      geometries={geometries}
+                      materials={materials}
+                      position={[desk.x + offset, 0, desk.z + 1.55]}
+                      rotationY={Math.PI}
+                      fabric="fabric"
+                    />
+                  ))}
+                </group>
+              ))}
+
+            {/* A plant in the corner of every department. */}
+            <PottedPlant
+              geometries={geometries}
+              materials={materials}
+              position={[
+                department.x + department.width / 2 - 0.9,
+                0,
+                department.z + department.depth / 2 - 0.9,
+              ]}
+              scale={0.85}
+            />
           </group>
         );
       })}
+
+      {/* ---- The entrance ---- */}
+      <group>
+        <mesh
+          geometry={geometries.box}
+          position={[0, 1.55, halfDepth - 0.08]}
+          scale={[2.6, 2.5, 0.08]}
+        >
+          <primitive object={materials.glass} attach="material" />
+        </mesh>
+      </group>
     </group>
   );
 }

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
+import { useTranslation } from "@/components/providers/I18nProvider";
 
 interface StatusOption {
   value: string;
@@ -14,6 +15,7 @@ interface StatusOption {
 /** Payment list filter: free-text search plus a status filter. */
 export function PaymentFilters({ statuses }: { statuses: StatusOption[] }) {
   const router = useRouter();
+  const t = useTranslation();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
 
@@ -30,19 +32,19 @@ export function PaymentFilters({ statuses }: { statuses: StatusOption[] }) {
       <Input
         value={query}
         onChange={(event) => setQuery(event.target.value)}
-        placeholder="Search by order, customer or reference…"
-        aria-label="Search payments"
+        placeholder={t("payments.search")}
+        aria-label={t("payments.searchLabel")}
         className="max-w-sm"
       />
       <Select
         value={status}
         onChange={(event) => setStatus(event.target.value)}
-        aria-label="Filter by status"
-        options={[{ value: "", label: "All statuses" }, ...statuses]}
+        aria-label={t("payments.filterStatus")}
+        options={[{ value: "", label: t("filters.allStatuses") }, ...statuses]}
         className="max-w-56"
       />
       <Button type="submit" variant="secondary">
-        Apply
+        {t("common.apply")}
       </Button>
     </form>
   );

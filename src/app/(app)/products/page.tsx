@@ -1,9 +1,11 @@
 import { prisma } from "@/lib/prisma";
+import { getCopy } from "@/lib/i18n/copy";
 import { requirePermission } from "@/modules/auth/guards";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ProductTable } from "@/components/products/ProductTable";
+import { isPlanSku } from "@/lib/workflow/subscription-sale";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +18,7 @@ export const dynamic = "force-dynamic";
  */
 export default async function ProductsPage() {
   await requirePermission("products.view");
+  const { t } = await getCopy();
 
   const [products, storefronts] = await Promise.all([
     prisma.product.findMany({
@@ -38,6 +41,7 @@ export default async function ProductsPage() {
       category: product.category,
       supplier: product.supplier.name,
       unitPrice: product.unitPrice,
+      costStatus: isPlanSku(product.sku) ? ("NOT_RECORDED" as const) : ("RECORDED" as const),
       sellingPrice: listing?.sellingPrice ?? null,
       currency: product.currency,
       stockStatus: listing ? (listing.inStock ? "in_stock" : "out_of_stock") : "not_listed",
@@ -48,9 +52,9 @@ export default async function ProductsPage() {
   return (
     <div>
       <PageHeader
-        title="Products"
-        description="The supplier catalogue and what is listed on the storefront."
-        breadcrumbs={[{ label: "Products" }]}
+        title={t("page.products.title")}
+        description={t("page.products.subtitle")}
+        breadcrumbs={[{ label: t("nav.products") }]}
         actions={
           <span className="nexus-badge text-[var(--nx-text-muted)]">
             {products.length} products
@@ -61,8 +65,8 @@ export default async function ProductsPage() {
       {products.length === 0 ? (
         <section className="nx-panel">
           <EmptyState
-            title="The catalogue is empty"
-            description="Products are added when the supplier research records them."
+            title={t("store.emptyTitle")}
+            description={t("empty.products")}
           />
         </section>
       ) : (

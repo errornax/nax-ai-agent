@@ -8,7 +8,9 @@
  * never leak a live Prisma transaction object or a secret.
  */
 
-import { prisma } from "@/lib/prisma";
+import { prisma, type Prisma } from "@/lib/prisma";
+
+type AuditDb = Prisma.TransactionClient | typeof prisma;
 
 export interface AuditInput {
   entityType: string;
@@ -51,10 +53,10 @@ function toSafeJson(value: unknown): unknown {
   }
 }
 
-export async function writeAuditLog(input: AuditInput): Promise<AuditRecord> {
+export async function writeAuditLog(input: AuditInput, db: AuditDb = prisma): Promise<AuditRecord> {
   const detail = toSafeJson(input.detail ?? {}) as Record<string, unknown>;
 
-  const row = await prisma.auditLog.create({
+  const row = await db.auditLog.create({
     data: {
       entityType: input.entityType,
       entityId: input.entityId,

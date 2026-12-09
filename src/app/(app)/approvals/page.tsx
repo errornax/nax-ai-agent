@@ -1,4 +1,5 @@
 import { PageHeader } from "@/components/layout/PageHeader";
+import { getCopy } from "@/lib/i18n/copy";
 import { requireSession } from "@/modules/auth/guards";
 import { listPendingApprovals } from "@/lib/services/approval-service";
 import { ApprovalQueue } from "@/components/approvals/ApprovalQueue";
@@ -16,6 +17,7 @@ export const dynamic = "force-dynamic";
  */
 export default async function ApprovalsPage() {
   await requireSession();
+  const { t } = await getCopy();
 
   const pending = await listPendingApprovals();
 
@@ -31,9 +33,9 @@ export default async function ApprovalsPage() {
   return (
     <div>
       <PageHeader
-        title="Approval centre"
-        description="Payment, purchase and delivery decisions. Nothing advances without an attributed, confirmed decision from an administrator."
-        breadcrumbs={[{ label: "Approvals" }]}
+        title={t("page.approvals.title")}
+        description={t("page.approvals.subtitle")}
+        breadcrumbs={[{ label: t("nav.approvals") }]}
         actions={
           <span className="nexus-badge text-[var(--nx-text-muted)]">
             {pending.length} awaiting decision

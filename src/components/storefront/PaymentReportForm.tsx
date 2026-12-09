@@ -1,19 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
-
-const PROVIDER_OPTIONS = [
-  { value: "al_rajhi", label: "Al Rajhi Bank" },
-  { value: "urpay", label: "urpay" },
-];
+import { CSRF_COOKIE_NAME, CSRF_HEADER_NAME } from "@/modules/auth/cookie-names";
+import { ensureBrowserCsrf, readBrowserCookie } from "@/modules/auth/double-submit";
+import { useFormat } from "@/components/providers/useFormat";
+import { useTranslation } from "@/components/providers/I18nProvider";
 
 interface PaymentReportFormProps {
   orderId: string;
-  amount: number;
+  amount: string;
   currency: string;
+  accessCode?: string;
+  lockedProvider?: "bank_transfer" | "al_rajhi" | "urpay";
   onSubmitted?: () => void;
 }
 
@@ -31,10 +32,17 @@ export function PaymentReportForm({
   orderId,
   amount,
   currency,
+  accessCode,
+  lockedProvider,
   onSubmitted,
 }: PaymentReportFormProps) {
-  const [csrfToken, setCsrfToken] = useState<string | null>(null);
-  const [provider, setProvider] = useState("al_rajhi");
+  const { apiError, money } = useFormat();
+  const t = useTranslation();
+  const providerOptions = [
+    { value: "al_rajhi", label: t("store.pay.bank") },
+    { value: "urpay", label: t("store.pay.urpayShort") },
+  ];
+  const [provider, setProvider] = useState<string>(lockedProvider ?? "al_rajhi");
   const [transferReference, setTransferReference] = useState("");
   const [transferDate, setTransferDate] = useState("");
   const [receipt, setReceipt] = useState<File | null>(null);
@@ -42,26 +50,6 @@ export function PaymentReportForm({
   const [result, setResult] = useState<
     { ok: true; message: string } | { ok: false; message: string }
   | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function loadToken() {
-      try {
-        const response = await fetch("/api/storefront/csrf", { credentials: "same-origin" });
-        const payload = (await response.json()) as { token?: string };
-        if (!cancelled && payload.token) setCsrfToken(payload.token);
-      } catch {
-        // The form will report the failure when it is submitted.
-      }
-    }
-
-    void loadToken();
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -75,12 +63,24 @@ export function PaymentReportForm({
       form.set("amount", String(amount));
       form.set("transferReference", transferReference);
       if (transferDate) form.set("transferDate", transferDate);
+      if (!accessCode) {
+        setResult({ ok: false, message: t("store.pay.needsCode") });
+        setSubmitting(false);
+        return;
+      }
+      form.set("accessCode", accessCode);
       if (receipt) form.set("receipt", receipt);
+
+      let token = readBrowserCookie(CSRF_COOKIE_NAME);
+      if (!token) {
+        await ensureBrowserCsrf(CSRF_COOKIE_NAME, "/api/storefront/csrf");
+        token = readBrowserCookie(CSRF_COOKIE_NAME);
+      }
 
       const response = await fetch("/api/storefront/payments", {
         method: "POST",
         credentials: "same-origin",
-        headers: csrfToken ? { "x-nexus-csrf": csrfToken } : undefined,
+        headers: token ? { [CSRF_HEADER_NAME]: token } : undefined,
         body: form,
       });
 
@@ -89,7 +89,7 @@ export function PaymentReportForm({
       if (!response.ok) {
         setResult({
           ok: false,
-          message: payload.error ?? "We could not record your transfer report.",
+          message: apiError(payload.error) ?? t("store.pay.recordFailed"),
         });
         return;
       }
@@ -97,15 +97,17 @@ export function PaymentReportForm({
       setResult({
         ok: true,
         message: payload.receiptError
-          ? `Your transfer report was recorded, but the receipt could not be uploaded: ${payload.receiptError}`
-          : "Your transfer report was received. We will verify it against our bank records and email you once it is confirmed.",
+          ? t("store.pay.recordedReceipt", {
+              error: apiError(payload.receiptError) ?? payload.receiptError,
+            })
+          : t("store.pay.recorded"),
       });
 
       setTransferReference("");
       setReceipt(null);
       onSubmitted?.();
     } catch {
-      setResult({ ok: false, message: "We could not reach the server. Please try again." });
+      setResult({ ok: false, message: t("store.pay.offline") });
     } finally {
       setSubmitting(false);
     }
@@ -114,44 +116,41 @@ export function PaymentReportForm({
   return (
     <section className="nx-panel mt-4 overflow-hidden">
       <div className="border-b border-[var(--nx-border)] px-5 py-3">
-        <h2 className="text-sm font-semibold text-[var(--nx-text)]">
-          Have you paid? Tell us
-        </h2>
-        <p className="mt-0.5 text-xs text-[var(--nx-text-muted)]">
-          Report your transfer so we can match it. Your order is confirmed only once the payment
-          is verified against our bank records.
-        </p>
+        <h2 className="text-sm font-semibold text-[var(--nx-text)]">{t("store.pay.haveYouPaid")}</h2>
+        <p className="mt-0.5 text-xs text-[var(--nx-text-muted)]">{t("store.pay.haveYouPaidBody")}</p>
       </div>
 
       <form onSubmit={submit} className="space-y-4 p-5">
         <div className="grid gap-4 sm:grid-cols-2">
+          {lockedProvider ? null : (
           <div>
             <label
               htmlFor="pay-provider"
               className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
             >
-              You paid through
+              {t("store.pay.youPaidThrough")}
             </label>
             <Select
               id="pay-provider"
               value={provider}
               onChange={(event) => setProvider(event.target.value)}
-              options={PROVIDER_OPTIONS}
+              options={providerOptions}
               className="mt-1.5"
             />
           </div>
+          )}
 
           <div>
             <label
               htmlFor="pay-amount"
               className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
             >
-              Amount you sent
+              {t("store.pay.amountSent")}
             </label>
             <Input
               id="pay-amount"
               type="text"
-              value={`${amount.toFixed(2)} ${currency}`}
+              value={money(amount, currency)}
               readOnly
               className="mt-1.5"
             />
@@ -162,20 +161,21 @@ export function PaymentReportForm({
               htmlFor="pay-reference"
               className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
             >
-              Transfer reference
+              {t("store.pay.transferReference")}
             </label>
             <Input
               id="pay-reference"
               type="text"
               required
+              dir="ltr"
               maxLength={120}
               value={transferReference}
               onChange={(event) => setTransferReference(event.target.value)}
-              placeholder="The reference from your bank statement"
+              placeholder={t("store.pay.referencePlaceholder")}
               className="mt-1.5"
             />
             <p className="mt-1 text-[0.6875rem] text-[var(--nx-text-subtle)]">
-              This is how we match your payment. It is not optional.
+              {t("store.pay.referenceHint")}
             </p>
           </div>
 
@@ -184,7 +184,7 @@ export function PaymentReportForm({
               htmlFor="pay-date"
               className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
             >
-              Transfer date
+              {t("store.pay.transferDate")}
             </label>
             <Input
               id="pay-date"
@@ -201,27 +201,26 @@ export function PaymentReportForm({
             htmlFor="pay-receipt"
             className="text-[0.8125rem] font-medium text-[var(--nx-text-secondary)]"
           >
-            Transfer receipt (optional)
+            {t("store.pay.receipt")}
           </label>
           <input
             id="pay-receipt"
             type="file"
-            accept="image/png,image/jpeg,image/webp"
+            accept="image/png,image/jpeg,image/webp,application/pdf"
             onChange={(event) => setReceipt(event.target.files?.[0] ?? null)}
             className="mt-1.5 block w-full text-[0.8125rem] text-[var(--nx-text-secondary)] file:me-3 file:rounded-[7px] file:border-0 file:bg-[var(--nx-surface-raised)] file:px-3 file:py-1.5 file:text-[0.8125rem] file:text-[var(--nx-text)]"
           />
           <p className="mt-1 text-[0.6875rem] text-[var(--nx-text-subtle)]">
-            PNG, JPEG or WebP, up to 5 MB. The receipt supports your claim; it does not verify it
-            on its own.
+            {t("store.pay.receiptHint")}
           </p>
         </div>
 
         <div className="flex items-center justify-between gap-3">
           <p className="text-[0.6875rem] leading-relaxed text-[var(--nx-text-subtle)]">
-            Reporting a transfer does not confirm your payment.
+            {t("store.pay.reportDoesNotConfirm")}
           </p>
           <Button type="submit" variant="primary" loading={submitting}>
-            Report my transfer
+            {t("store.pay.reportButton")}
           </Button>
         </div>
 

@@ -1,4 +1,8 @@
+import Link from "next/link";
 import { prisma } from "@/lib/prisma";
+import { formatMoney } from "@/lib/i18n/format";
+import { getCopy } from "@/lib/i18n/copy";
+import { paymentStatusLabel } from "@/lib/i18n/labels";
 import { requirePermission } from "@/modules/auth/guards";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -40,6 +44,7 @@ function paymentTone(status: string): BadgeTone {
 
 export default async function PaymentsPage({ searchParams }: PaymentsPageProps) {
   await requirePermission("financial.view");
+  const { locale, t } = await getCopy();
 
   const params = await searchParams;
   const query = params.q?.trim() ?? "";
@@ -74,9 +79,9 @@ export default async function PaymentsPage({ searchParams }: PaymentsPageProps) 
   return (
     <div>
       <PageHeader
-        title="Payments"
-        description="Incoming payments, their verification state and the evidence attached. A receipt image is supporting evidence only — it never verifies a payment on its own."
-        breadcrumbs={[{ label: "Payments" }]}
+        title={t("page.payments.title")}
+        description={t("page.payments.subtitle")}
+        breadcrumbs={[{ label: t("nav.payments") }]}
         actions={
           awaitingApproval > 0 ? (
             <StatusBadge tone="accent" dot>
@@ -88,30 +93,28 @@ export default async function PaymentsPage({ searchParams }: PaymentsPageProps) 
 
       <div className="mb-4">
         <PaymentFilters
-          statuses={PAYMENT_STATUSES.map((value) => ({ value, label: value.replace(/_/g, " ") }))}
+          statuses={PAYMENT_STATUSES.map((value) => ({ value, label: paymentStatusLabel(locale, value) }))}
         />
       </div>
 
       <section className="nx-panel overflow-hidden">
         {payments.length === 0 ? (
           <EmptyState
-            title="No payments found"
+            title={t("payments.none")}
             description={
-              query || status
-                ? "No payment matches the current filter."
-                : "Payments appear here once a customer reports a transfer."
+              query || status ? t("payments.noneFilter") : t("payments.noneYet")
             }
           />
         ) : (
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Order</TableHead>
-                <TableHead>Customer</TableHead>
-                <TableHead>Method</TableHead>
-                <TableHead align="end">Amount</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Evidence</TableHead>
+                <TableHead>{t("common.order")}</TableHead>
+                <TableHead>{t("common.customer")}</TableHead>
+                <TableHead>{t("common.method")}</TableHead>
+                <TableHead align="end">{t("common.amount")}</TableHead>
+                <TableHead>{t("common.status")}</TableHead>
+                <TableHead>{t("common.evidence")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -126,7 +129,7 @@ export default async function PaymentsPage({ searchParams }: PaymentsPageProps) 
                     </a>
                     {payment.transferReference && (
                       <span className="mt-0.5 block font-mono text-[0.6875rem] text-[var(--nx-text-subtle)]">
-                        ref {payment.transferReference}
+                        {t("payments.transferRef", { reference: payment.transferReference })}
                       </span>
                     )}
                   </TableCell>
@@ -134,22 +137,24 @@ export default async function PaymentsPage({ searchParams }: PaymentsPageProps) 
                     {payment.order.customer.name}
                   </TableCell>
                   <TableCell className="text-[var(--nx-text-secondary)]">
-                    {payment.provider === "urpay" ? "urpay" : "Al Rajhi Bank"}
+                    {payment.provider === "urpay" ? t("store.pay.urpayShort") : t("store.pay.bank")}
                   </TableCell>
                   <TableCell align="end" className="tabular-nums">
-                    {payment.amount.toFixed(2)} {payment.currency}
+                    {formatMoney(locale, payment.amount, payment.currency)}
                   </TableCell>
                   <TableCell>
                     <StatusBadge tone={paymentTone(payment.status)} dot>
-                      {payment.status.replace(/_/g, " ").toLowerCase()}
+                      {paymentStatusLabel(locale, payment.status)}
                     </StatusBadge>
                   </TableCell>
                   <TableCell>
                     {payment.receipts.length > 0 ? (
-                      <span className="text-xs text-[var(--nx-text-muted)]">
-                        {payment.receipts.length} receipt
-                        {payment.receipts.length === 1 ? "" : "s"}
-                      </span>
+                      <Link
+                        href={`/orders/${payment.orderId}`}
+                        className="text-xs text-[var(--nx-accent)] hover:underline"
+                      >
+                        {t("payments.receipts", { count: payment.receipts.length })}
+                      </Link>
                     ) : (
                       <span className="text-xs text-[var(--nx-text-subtle)]">—</span>
                     )}

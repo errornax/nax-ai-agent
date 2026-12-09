@@ -7,6 +7,7 @@
  * `include`/`select: true` elsewhere.
  */
 
+import { moneyString } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
 
 /** The only product fields a customer is allowed to see. */
@@ -28,6 +29,17 @@ export const PUBLIC_PRODUCT_SELECT = {
   active: true,
 } as const;
 
+/** Catalogue reads add the package terms. The supplier cost stays unselected. */
+const CATALOGUE_PRODUCT_SELECT = {
+  ...PUBLIC_PRODUCT_SELECT,
+  product: {
+    select: {
+      durationDays: true,
+      maxConcurrentSessions: true,
+    },
+  },
+} as const;
+
 export type PublicProduct = {
   id: string;
   /** The id of the underlying supplier `Product` row. */
@@ -38,13 +50,19 @@ export type PublicProduct = {
   description: string | null;
   imageUrl: string | null;
   category: string;
-  sellingPrice: number;
+  sellingPrice: string;
   currency: string;
   productType: string;
   inStock: boolean;
   deliveryInstructions: string | null;
   supplierReference: string | null;
   active: boolean;
+};
+
+/** A catalogue row plus the package terms from its linked Product. */
+export type CatalogueProduct = PublicProduct & {
+  durationDays: number;
+  maxConcurrentSessions: number;
 };
 
 export interface CatalogFilters {
@@ -56,7 +74,7 @@ export interface CatalogFilters {
 }
 
 export interface CatalogResult {
-  items: PublicProduct[];
+  items: CatalogueProduct[];
   total: number;
   page: number;
   pageSize: number;
@@ -89,7 +107,7 @@ export async function getCatalog(filters: CatalogFilters = {}): Promise<CatalogR
   const [items, total, categoryRows] = await Promise.all([
     prisma.storefrontProduct.findMany({
       where,
-      select: PUBLIC_PRODUCT_SELECT,
+      select: CATALOGUE_PRODUCT_SELECT,
       orderBy: { title: "asc" },
       skip: (page - 1) * pageSize,
       take: pageSize,
@@ -104,7 +122,7 @@ export async function getCatalog(filters: CatalogFilters = {}): Promise<CatalogR
   ]);
 
   return {
-    items,
+    items: items.map(publishProduct),
     total,
     page,
     pageSize,
@@ -113,24 +131,39 @@ export async function getCatalog(filters: CatalogFilters = {}): Promise<CatalogR
   };
 }
 
+function publishProduct(
+  item: Omit<PublicProduct, "sellingPrice"> & {
+    sellingPrice: { toFixed(digits?: number): string } | string | number;
+    product: { durationDays: number; maxConcurrentSessions: number };
+  },
+): CatalogueProduct {
+  const { product, sellingPrice, ...rest } = item;
+  return {
+    ...rest,
+    sellingPrice: moneyString(sellingPrice),
+    durationDays: product.durationDays,
+    maxConcurrentSessions: product.maxConcurrentSessions,
+  };
+}
+
 /** Fetch a single catalogue item by its slug. */
-export async function getProductBySlug(slug: string): Promise<PublicProduct | null> {
+export async function getProductBySlug(slug: string): Promise<CatalogueProduct | null> {
   const item = await prisma.storefrontProduct.findFirst({
     where: { slug, active: true },
-    select: PUBLIC_PRODUCT_SELECT,
+    select: CATALOGUE_PRODUCT_SELECT,
   });
 
-  return item;
+  return item ? publishProduct(item) : null;
 }
 
 /** Fetch a single catalogue item by id. */
-export async function getProductById(id: string): Promise<PublicProduct | null> {
+export async function getProductById(id: string): Promise<CatalogueProduct | null> {
   const item = await prisma.storefrontProduct.findFirst({
     where: { id, active: true },
-    select: PUBLIC_PRODUCT_SELECT,
+    select: CATALOGUE_PRODUCT_SELECT,
   });
 
-  return item;
+  return item ? publishProduct(item) : null;
 }
 
 /** Related items in the same category, excluding the given product. */
@@ -138,11 +171,12 @@ export async function getRelatedProducts(
   productId: string,
   category: string,
   limit = 4,
-): Promise<PublicProduct[]> {
-  return prisma.storefrontProduct.findMany({
+): Promise<CatalogueProduct[]> {
+  const related = await prisma.storefrontProduct.findMany({
     where: { active: true, category, id: { not: productId } },
-    select: PUBLIC_PRODUCT_SELECT,
+    select: CATALOGUE_PRODUCT_SELECT,
     orderBy: { title: "asc" },
     take: limit,
   });
+  return related.map(publishProduct);
 }

@@ -11,6 +11,7 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import { moneyString, sumMoney } from "@/lib/money";
 import { PrismaClient } from "@/generated/prisma";
 import { prisma } from "@/lib/prisma";
 import { recordDecision } from "@/lib/services/approval-service";
@@ -156,7 +157,7 @@ describe("payment approval accounting (D-13)", () => {
     const { amount } = await createVerifiedOrder({ amount: 250 });
 
     const before = await financialSummary(RANGE);
-    expect(before.verifiedPayments).toBe(0);
+    expect(before.verifiedPayments).toBe("0.00");
 
     await recordDecision({
       orderId: orderIds[orderIds.length - 1]!,
@@ -170,14 +171,14 @@ describe("payment approval accounting (D-13)", () => {
     const after = await financialSummary(RANGE);
 
     // The approved payment must now be counted.
-    expect(after.verifiedPayments).toBe(amount);
+    expect(after.verifiedPayments).toBe(moneyString(amount));
 
     // And the figure must equal the sum of the approved payment records.
     const approved = await prisma.payment.findMany({
       where: { status: "ADMIN_APPROVED" },
       select: { amount: true },
     });
-    const expected = approved.reduce((sum, payment) => sum + payment.amount, 0);
+    const expected = sumMoney(approved.map((payment) => payment.amount));
     expect(after.verifiedPayments).toBe(expected);
   });
 
@@ -205,11 +206,11 @@ describe("payment approval accounting (D-13)", () => {
       where: { status: "ADMIN_APPROVED" },
       select: { amount: true },
     });
-    const expected = approved.reduce((sum, payment) => sum + payment.amount, 0);
+    const expected = sumMoney(approved.map((payment) => payment.amount));
 
     // The unverified 999 must not appear in the verified figure.
     expect(summary.verifiedPayments).toBe(expected);
-    expect(summary.verifiedPayments).not.toBe(999);
+    expect(summary.verifiedPayments).not.toBe("999.00");
   });
 
   it("a duplicate approval does not duplicate the financial totals", async () => {
@@ -225,7 +226,7 @@ describe("payment approval accounting (D-13)", () => {
     });
 
     const afterFirst = await financialSummary(RANGE);
-    expect(afterFirst.verifiedPayments).toBe(amount);
+    expect(afterFirst.verifiedPayments).toBe(moneyString(amount));
 
     // A second approval of the same gate must be refused outright.
     await expect(
@@ -240,7 +241,7 @@ describe("payment approval accounting (D-13)", () => {
     ).rejects.toThrow(/already been approved/i);
 
     const afterSecond = await financialSummary(RANGE);
-    expect(afterSecond.verifiedPayments).toBe(amount);
+    expect(afterSecond.verifiedPayments).toBe(moneyString(amount));
 
     // And there is still exactly one approval row for the gate.
     const approvals = await prisma.approval.count({
@@ -269,11 +270,11 @@ describe("payment approval accounting (D-13)", () => {
       where: { status: "ADMIN_APPROVED" },
       select: { amount: true },
     });
-    const expected = approved.reduce((sum, row) => sum + row.amount, 0);
+    const expected = sumMoney(approved.map((row) => row.amount));
 
     const summary = await financialSummary(RANGE);
     expect(summary.verifiedPayments).toBe(expected);
-    expect(summary.verifiedPayments).not.toBe(320);
+    expect(summary.verifiedPayments).not.toBe("320.00");
   });
 
   it("an approval with no payment record fails without changing anything", async () => {
@@ -322,9 +323,15 @@ describe("payment approval accounting (D-13)", () => {
     const after = await financialSummary(RANGE);
     expect(after.verifiedPayments).toBe(before.verifiedPayments);
 
-    // The order did not advance either — the transaction rolled back.
+    // The order did not advance, and the failed decision left nothing behind.
     const order = await prisma.order.findUnique({ where: { id: created.id } });
     expect(order?.status).toBe("AWAITING_ADMIN_APPROVAL");
+    expect(await prisma.approval.count({ where: { orderId: created.id } })).toBe(0);
+    expect(
+      await prisma.auditLog.count({
+        where: { orderId: created.id, action: { startsWith: "approval." } },
+      }),
+    ).toBe(0);
   });
 
   it("the payment approval is written to the audit trail", async () => {
@@ -391,5 +398,128 @@ describe("payment approval accounting (D-13)", () => {
 
     const payment = await prisma.payment.findUnique({ where: { id: paymentId } });
     expect(payment?.status).toBe("UNPAID");
+
+    expect(await prisma.approval.count({ where: { orderId: created.id } })).toBe(0);
+    expect(
+      await prisma.auditLog.count({
+        where: { orderId: created.id, action: { startsWith: "approval." } },
+      }),
+    ).toBe(0);
+  });
+
+  it("a failed approval leaves no approval row and no approval audit", async () => {
+    const { orderId, paymentId } = await createVerifiedOrder({ amount: 64 });
+    const before = await prisma.payment.findUnique({ where: { id: paymentId } });
+
+    await prisma.order.update({ where: { id: orderId }, data: { status: "CANCELLED" } });
+
+    await expect(
+      recordDecision({
+        orderId,
+        stage: "payment_approval",
+        decision: "approve",
+        actorId: ADMIN_ID,
+        actorRole: "SUPER_ADMIN",
+        reason: "Regression test: the order can no longer advance.",
+      }),
+    ).rejects.toThrow(/Illegal order transition/);
+
+    expect(await prisma.approval.count({ where: { orderId } })).toBe(0);
+    expect(
+      await prisma.auditLog.count({
+        where: { orderId, action: { startsWith: "approval." } },
+      }),
+    ).toBe(0);
+    expect(
+      await prisma.auditLog.count({
+        where: { orderId, action: "payment.admin_approved" },
+      }),
+    ).toBe(0);
+
+    const payment = await prisma.payment.findUnique({ where: { id: paymentId } });
+    expect(payment?.status).toBe(before?.status);
+    const order = await prisma.order.findUnique({ where: { id: orderId } });
+    expect(order?.status).toBe("CANCELLED");
+  });
+
+  it("lets only one of several concurrent approvals succeed", async () => {
+    const { orderId, paymentId } = await createVerifiedOrder({ amount: 210 });
+
+    const results = await Promise.allSettled(
+      Array.from({ length: 8 }, () =>
+        recordDecision({
+          orderId,
+          stage: "payment_approval",
+          decision: "approve",
+          actorId: ADMIN_ID,
+          actorRole: "SUPER_ADMIN",
+          reason: "Regression test: concurrent approval.",
+        }),
+      ),
+    );
+
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(
+      await prisma.approval.count({
+        where: { orderId, stage: "payment_approval", status: "approved" },
+      }),
+    ).toBe(1);
+
+    const payment = await prisma.payment.findUnique({ where: { id: paymentId } });
+    expect(payment?.status).toBe("ADMIN_APPROVED");
+    const order = await prisma.order.findUnique({ where: { id: orderId } });
+    expect(order?.status).toBe("PAYMENT_APPROVED");
+
+    const approvalAudit = await prisma.auditLog.findFirst({
+      where: { orderId, action: "approval.approve" },
+    });
+    expect(approvalAudit?.actorId).toBe(ADMIN_ID);
+  });
+
+  it("refuses a second approved row for the same gate", async () => {
+    const { orderId } = await createVerifiedOrder({ amount: 33 });
+
+    await prisma.approval.create({
+      data: {
+        orderId,
+        stage: "payment_approval",
+        status: "approved",
+        actorId: ADMIN_ID,
+        decisionNote: "First grant",
+        decidedAt: new Date(),
+      },
+    });
+
+    await expect(
+      prisma.approval.create({
+        data: {
+          orderId,
+          stage: "payment_approval",
+          status: "approved",
+          actorId: ADMIN_ID,
+          decisionNote: "Second grant",
+          decidedAt: new Date(),
+        },
+      }),
+    ).rejects.toThrow(/Unique constraint/i);
+
+    expect(
+      await prisma.approval.count({
+        where: { orderId, stage: "payment_approval", status: "approved" },
+      }),
+    ).toBe(1);
+
+    await prisma.approval.create({
+      data: {
+        orderId,
+        stage: "payment_approval",
+        status: "pending",
+        actorId: ADMIN_ID,
+        decisionNote: "Evidence can still be requested",
+        decidedAt: new Date(),
+      },
+    });
+
+    expect(await prisma.approval.count({ where: { orderId, stage: "payment_approval" } })).toBe(2);
   });
 });

@@ -1,42 +1,42 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getProductBySlug, getRelatedProducts } from "@/modules/storefront/catalog";
+import { formatMoney } from "@/lib/i18n/format";
+import { getCopy } from "@/lib/i18n/copy";
+import { productTypeLabel } from "@/lib/i18n/labels";
+import { presentCategory, presentStorefront } from "@/lib/i18n/storefront-copy";
 import { ProductCard } from "@/components/storefront/ProductCard";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { AddToCartButton } from "@/components/storefront/AddToCartButton";
 
 export const dynamic = "force-dynamic";
 
-const PRODUCT_TYPE_LABELS: Record<string, string> = {
-  instant: "Instant delivery",
-  manual: "Manual processing",
-  scheduled: "Scheduled",
-};
-
 export default async function ProductDetailPage({
   params,
 }: {
   params: Promise<{ slug: string }>;
 }) {
+  const { locale, t } = await getCopy();
   const { slug } = await params;
   const product = await getProductBySlug(slug);
 
   if (!product) notFound();
 
+  const shown = presentStorefront(locale, product);
   const related = await getRelatedProducts(product.id, product.category);
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
       <nav className="mb-6 text-xs text-[var(--nx-text-muted)]">
         <Link href="/storefront" className="transition hover:text-[var(--nx-text)]">
-          Home
+          {t("store.product.home")}
         </Link>
         {" / "}
         <Link href="/storefront/catalog" className="transition hover:text-[var(--nx-text)]">
-          Catalogue
+          {t("store.product.catalog")}
         </Link>
         {" / "}
-        <span className="text-[var(--nx-text-secondary)]">{product.title}</span>
+        <span className="text-[var(--nx-text-secondary)]">{shown.title}</span>
       </nav>
 
       <div className="grid gap-8 lg:grid-cols-2">
@@ -47,7 +47,7 @@ export default async function ProductDetailPage({
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={product.imageUrl}
-                alt={product.title}
+                alt={shown.title}
                 className="h-full w-full object-cover"
               />
             ) : (
@@ -64,43 +64,42 @@ export default async function ProductDetailPage({
 
         {/* Details */}
         <div>
-          <p className="nx-eyebrow">{product.category}</p>
+          <p className="nx-eyebrow">{shown.category}</p>
           <h1 className="mt-2 text-2xl font-semibold leading-tight tracking-tight text-[var(--nx-text)]">
-            {product.title}
+            {shown.title}
           </h1>
 
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <StatusBadge tone={product.inStock ? "success" : "error"} dot>
-              {product.inStock ? "In stock" : "Out of stock"}
+              {product.inStock ? t("common.inStock") : t("common.outOfStock")}
             </StatusBadge>
             <StatusBadge tone="neutral">
-              {PRODUCT_TYPE_LABELS[product.productType] ?? product.productType}
+              {productTypeLabel(locale, product.productType)}
             </StatusBadge>
             {product.supplierReference && (
-              <StatusBadge tone="neutral">Ref {product.supplierReference}</StatusBadge>
+              <StatusBadge tone="neutral">
+                {t("store.product.ref", { reference: product.supplierReference })}
+              </StatusBadge>
             )}
           </div>
 
           <p className="mt-5 text-3xl font-semibold tabular-nums tracking-tight text-[var(--nx-text)]">
-            {product.sellingPrice.toFixed(2)}
-            <span className="ms-2 text-sm font-normal text-[var(--nx-text-muted)]">
-              {product.currency}
-            </span>
+            {formatMoney(locale, product.sellingPrice, product.currency)}
           </p>
 
-          {product.description && (
+          {shown.description && (
             <div className="mt-6 space-y-3 text-[0.9375rem] leading-relaxed text-[var(--nx-text-secondary)]">
-              {product.description.split("\n\n").map((paragraph, index) => (
+              {shown.description.split("\n\n").map((paragraph, index) => (
                 <p key={index}>{paragraph}</p>
               ))}
             </div>
           )}
 
-          {product.deliveryInstructions && (
+          {shown.deliveryInstructions && (
             <div className="mt-6 rounded-[12px] border border-[var(--nx-border)] bg-[var(--nx-surface-inset)] p-4">
-              <p className="nx-eyebrow">Delivery instructions</p>
+              <p className="nx-eyebrow">{t("store.product.delivery")}</p>
               <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-[var(--nx-text-secondary)]">
-                {product.deliveryInstructions}
+                {shown.deliveryInstructions}
               </p>
             </div>
           )}
@@ -114,8 +113,7 @@ export default async function ProductDetailPage({
           </div>
 
           <p className="mt-4 text-xs leading-relaxed text-[var(--nx-text-muted)]">
-            Payment is made by bank transfer. Your order is confirmed once payment is received and
-            verified — not automatically at checkout.
+            {t("store.product.paymentNote")}
           </p>
         </div>
       </div>
@@ -123,7 +121,7 @@ export default async function ProductDetailPage({
       {related.length > 0 && (
         <section className="mt-14 border-t border-[var(--nx-border)] pt-10">
           <h2 className="text-lg font-semibold tracking-tight text-[var(--nx-text)]">
-            More in {product.category}
+            {t("store.product.moreIn", { category: presentCategory(locale, product.category) })}
           </h2>
           <div className="mt-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
             {related.map((item) => (
