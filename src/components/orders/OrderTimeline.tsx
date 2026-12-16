@@ -1,15 +1,15 @@
 "use client";
 
 import { useMemo } from "react";
-import { useFormat } from "@/components/providers/useFormat";
-import { useI18n } from "@/components/providers/I18nProvider";
-import { orderStatusLabel } from "@/lib/i18n/labels";
-import {
-  HAPPY_PATH,
-  isFailureStatus,
-  type OrderStatus,
-} from "@/lib/workflow/order-state-machine";
+
 import type { AuditRecord } from "@/lib/audit";
+import { orderStatusLabel } from "@/lib/i18n/labels";
+import { ORDER_WORKFLOW_STAGES, orderWorkflowStage } from "@/lib/orders/presentation";
+import { isFailureStatus } from "@/lib/workflow/order-state-machine";
+
+import { useI18n } from "@/components/providers/I18nProvider";
+import { useFormat } from "@/components/providers/useFormat";
+
 
 /**
  * The order activity timeline.
@@ -27,7 +27,7 @@ export function OrderTimeline({
 }) {
   const { dateTime } = useFormat();
   const { locale, t } = useI18n();
-  const currentIndex = useMemo(() => HAPPY_PATH.indexOf(status as OrderStatus), [status]);
+  const currentIndex = useMemo(() => orderWorkflowStage(status), [status]);
   const failed = isFailureStatus(status);
 
   // Group the audit records by the status changes they caused.
@@ -67,12 +67,12 @@ export function OrderTimeline({
           </div>
         ) : (
           <ol className="space-y-0">
-            {HAPPY_PATH.map((step, index) => {
+            {ORDER_WORKFLOW_STAGES.map((step, index) => {
               const done = currentIndex >= 0 && index <= currentIndex;
               const current = index === currentIndex;
 
               return (
-                <li key={step} className="flex gap-3">
+                <li key={step.key} className="flex gap-3">
                   <div className="flex flex-col items-center">
                     <span
                       className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border text-[0.5625rem] font-semibold ${
@@ -83,7 +83,7 @@ export function OrderTimeline({
                     >
                       {done ? "✓" : index + 1}
                     </span>
-                    {index < HAPPY_PATH.length - 1 && (
+                    {index < ORDER_WORKFLOW_STAGES.length - 1 && (
                       <span
                         className={`w-px flex-1 ${
                           index < currentIndex ? "bg-[var(--nx-accent)]" : "bg-[var(--nx-border)]"
@@ -102,11 +102,16 @@ export function OrderTimeline({
                           : "text-[var(--nx-text-subtle)]"
                     }`}
                   >
-                    {orderStatusLabel(locale, step)}
+                    {t(`orders.stage.${step.key}` as Parameters<typeof t>[0])}
                     {current && (
-                      <span className="ms-2 text-[0.6875rem] text-[var(--nx-accent)]">
-                        {t("store.timeline.current")}
-                      </span>
+                      <>
+                        <span className="ms-2 text-[0.6875rem] text-[var(--nx-accent)]">
+                          {t("store.timeline.current")}
+                        </span>
+                        <span className="mt-1 block text-xs text-[var(--nx-text-muted)]">
+                          {orderStatusLabel(locale, status)}
+                        </span>
+                      </>
                     )}
                   </p>
                 </li>

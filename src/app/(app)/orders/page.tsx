@@ -1,20 +1,17 @@
-import { prisma } from "@/lib/prisma";
-import { formatMoney } from "@/lib/i18n/format";
 import { getCopy } from "@/lib/i18n/copy";
+import { formatDate, formatMoney } from "@/lib/i18n/format";
 import { orderStatusLabel } from "@/lib/i18n/labels";
+import { ORDER_WORKFLOW_STAGES, orderBucket, orderWorkflowStage, type OrderBucket } from "@/lib/orders/presentation";
+import { prisma } from "@/lib/prisma";
+import { isFailureStatus } from "@/lib/workflow/order-state-machine";
+
 import { requireSession } from "@/modules/auth/guards";
+
 import { PageHeader } from "@/components/layout/PageHeader";
-import { StatusBadge } from "@/components/ui/StatusBadge";
-import { EmptyState } from "@/components/ui/EmptyState";
+import { NewOrderGuide } from "@/components/orders/NewOrderGuide";
 import { OrderFilters } from "@/components/orders/OrderFilters";
-import { subscriptionStageOf } from "@/lib/services/subscription-handoff";
-import { isPlanSku, type SaleStage } from "@/lib/workflow/subscription-sale";
-import {
-  HAPPY_PATH,
-  isFailureStatus,
-  type OrderStatus,
-} from "@/lib/workflow/order-state-machine";
-import type { BadgeTone } from "@/components/ui/StatusBadge";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { StatusBadge, type BadgeTone } from "@/components/ui/StatusBadge";
 
 export const dynamic = "force-dynamic";
 
@@ -22,14 +19,7 @@ interface OrdersPageProps {
   searchParams: Promise<{ q?: string; status?: string; queue?: string }>;
 }
 
-const QUEUE_STAGES: Record<string, SaleStage[]> = {
-  pending: ["PENDING_PAYMENT"],
-  receipt: ["RECEIPT_UPLOADED"],
-  review: ["PAYMENT_UNDER_REVIEW"],
-  rejected: ["PAYMENT_REJECTED"],
-  paid: ["PAYMENT_CONFIRMED", "ACTIVATION_PREPARATION", "READY_FOR_DELIVERY"],
-  delivered: ["DELIVERED", "DELIVERY_FAILED"],
-};
+const BUCKETS: Exclude<OrderBucket, "all">[] = ["customer", "attention", "active", "closed"];
 
 function orderTone(status: string): BadgeTone {
   if (isFailureStatus(status)) {
@@ -50,7 +40,11 @@ export default async function OrdersPage({ searchParams }: OrdersPageProps) {
   const params = await searchParams;
   const query = params.q?.trim() ?? "";
   const status = params.status?.trim() ?? "";
-  const queue = params.queue?.trim() ?? "";
+  const requestedBucket = params.queue?.trim() ?? "all";
+  const selectedBucket: OrderBucket =
+    requestedBucket === "all" || BUCKETS.includes(requestedBucket as Exclude<OrderBucket, "all">)
+      ? (requestedBucket as OrderBucket)
+      : "all";
 
   const orders = await prisma.order.findMany({
     include: {
@@ -74,13 +68,16 @@ export default async function OrdersPage({ searchParams }: OrdersPageProps) {
     orderBy: { createdAt: "desc" },
   });
 
-  const visible = orders.filter((order) => {
-    const stages = QUEUE_STAGES[queue];
-    if (!stages) return true;
-    if (!order.items.some((item) => isPlanSku(item.product.sku))) return false;
-    const stage = subscriptionStageOf(order);
-    return stages.includes(stage);
-  });
+  const bucketCounts = {
+    all: orders.length,
+    customer: orders.filter((order) => orderBucket(order.status) === "customer").length,
+    attention: orders.filter((order) => orderBucket(order.status) === "attention").length,
+    active: orders.filter((order) => orderBucket(order.status) === "active").length,
+    closed: orders.filter((order) => orderBucket(order.status) === "closed").length,
+  };
+  const visible = selectedBucket === "all"
+    ? orders
+    : orders.filter((order) => orderBucket(order.status) === selectedBucket);
 
   return (
     <div>
@@ -89,52 +86,65 @@ export default async function OrdersPage({ searchParams }: OrdersPageProps) {
         description={t("page.orders.subtitle")}
         breadcrumbs={[{ label: t("nav.orders") }]}
         actions={
-          <span className="nexus-badge text-[var(--nx-text-muted)]">
-            {visible.length} order{visible.length === 1 ? "" : "s"}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="nexus-badge text-[var(--nx-text-muted)]">
+              {t("orders.count", { count: visible.length })}
+            </span>
+            <NewOrderGuide
+              buttonLabel={t("orders.newOrder")}
+              title={t("orders.newOrder.title")}
+              intro={t("orders.newOrder.intro")}
+              closeLabel={t("action.close")}
+              startLabel={t("orders.newOrder.start")}
+              storefrontHref="/storefront"
+              steps={[1, 2, 3, 4, 5].map((step) => ({
+                title: t(`orders.newOrder.step${step}.title` as Parameters<typeof t>[0]),
+                body: t(`orders.newOrder.step${step}.body` as Parameters<typeof t>[0]),
+              }))}
+            />
+          </div>
         }
       />
 
-      <nav className="mb-4 flex flex-wrap gap-2 text-sm">
-        {(
-          [
-            ["", "sale.queue.all"],
-            ["pending", "sale.queue.pending"],
-            ["receipt", "sale.queue.receipt"],
-            ["review", "sale.queue.review"],
-            ["rejected", "sale.queue.rejected"],
-            ["paid", "sale.queue.paid"],
-            ["delivered", "sale.queue.delivered"],
-          ] as const
-        ).map(([value, key]) => (
+      <nav aria-label={t("orders.queues")} className="mb-4 flex flex-wrap gap-2">
+        {(["all", ...BUCKETS] as OrderBucket[]).map((bucket) => (
           <a
-            key={key}
-            href={value ? `/orders?queue=${value}` : "/orders"}
-            className="rounded-full border border-[var(--nx-border)] px-3 py-1 text-[var(--nx-text-secondary)] hover:text-[var(--nx-text)]"
+            key={bucket}
+            href={bucket === "all" ? "/orders" : `/orders?queue=${bucket}`}
+            aria-current={selectedBucket === bucket ? "page" : undefined}
+            className={`inline-flex items-center gap-2 rounded-full border px-3 py-2 text-xs font-medium transition ${
+              selectedBucket === bucket
+                ? "border-[var(--nx-accent-border)] bg-[var(--nx-accent-muted)] text-[var(--nx-accent)]"
+                : "border-[var(--nx-border)] text-[var(--nx-text-secondary)] hover:border-[var(--nx-border-strong)] hover:text-[var(--nx-text)]"
+            }`}
           >
-            {t(key)}
+            {t(`orders.bucket.${bucket}` as Parameters<typeof t>[0])}
+            <span className="rounded-full bg-[var(--nx-bg-subtle)] px-1.5 py-0.5 text-[0.625rem] tabular-nums text-[var(--nx-text-muted)]">
+              {bucketCounts[bucket]}
+            </span>
           </a>
         ))}
       </nav>
 
       <div className="mb-4">
-        <OrderFilters statuses={HAPPY_PATH.map((s) => ({ value: s, label: orderStatusLabel(locale, s) }))} />
+        <OrderFilters initialQuery={query} bucket={selectedBucket} />
       </div>
 
       {visible.length === 0 ? (
         <div className="nx-panel">
           <EmptyState
             title={t("orders.empty.title")}
-            description={query || status ? t("orders.notFound") : t("orders.empty.description")}
+            description={query || status || selectedBucket !== "all" ? t("orders.notFound") : t("orders.empty.description")}
           />
         </div>
       ) : (
         <div className="space-y-3">
           {visible.map((order) => {
-            const stageIndex = HAPPY_PATH.indexOf(order.status as OrderStatus);
+            const stageIndex = orderWorkflowStage(order.status);
+            const failed = isFailureStatus(order.status);
 
             return (
-              <article key={order.id} className="nx-panel p-5">
+              <article key={order.id} className="nx-panel p-4 transition-colors hover:border-[var(--nx-border-strong)] sm:p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -151,9 +161,13 @@ export default async function OrdersPage({ searchParams }: OrdersPageProps) {
                     <p className="mt-1 text-xs text-[var(--nx-text-muted)]">
                       {order.customer.name} · {order.customer.email}
                     </p>
+                    <p className="mt-1 text-[0.6875rem] text-[var(--nx-text-subtle)]">
+                      {t("orders.created")}: {formatDate(locale, order.createdAt)}
+                    </p>
                   </div>
 
-                  <div className="text-end">
+                  <div className="flex items-center gap-3 text-end">
+                    <div>
                     <p className="text-sm font-semibold tabular-nums text-[var(--nx-text)]">
                       {formatMoney(locale, order.totalAmount, order.currency)}
                     </p>
@@ -164,30 +178,50 @@ export default async function OrdersPage({ searchParams }: OrdersPageProps) {
                           : t("store.pay.alrajhi")
                         : t("common.none")}
                     </p>
+                    </div>
+                    <a href={`/orders/${order.id}`} className="inline-flex h-9 items-center rounded-lg border border-[var(--nx-border)] px-3 text-xs font-medium text-[var(--nx-text-secondary)] transition hover:border-[var(--nx-accent-border)] hover:text-[var(--nx-accent)]">
+                      {t("orders.open")}
+                      <span className="ms-1" aria-hidden>↗</span>
+                    </a>
                   </div>
                 </div>
 
-                {/* Progress */}
-                <div className="mt-4">
-                  <div className="flex gap-1">
-                    {HAPPY_PATH.map((step, index) => (
-                      <span
-                        key={step}
-                        title={orderStatusLabel(locale, step)}
-                        className={`h-1 flex-1 rounded-full ${
-                          index <= stageIndex
-                            ? isFailureStatus(order.status)
-                              ? "bg-[var(--nx-error)]"
-                              : "bg-[var(--nx-accent)]"
-                            : "bg-[var(--nx-border)]"
-                        }`}
-                      />
-                    ))}
+                <div className="mt-5 border-t border-[var(--nx-border-subtle)] pt-4">
+                  {failed && (
+                    <p className="mb-3 text-xs font-medium text-[var(--nx-error)]">
+                      {t("orders.exceptionState", { status: orderStatusLabel(locale, order.status) })}
+                    </p>
+                  )}
+                  <ol className="grid grid-cols-5 gap-1.5" aria-label={t("orders.workflow")}>
+                    {ORDER_WORKFLOW_STAGES.map((stage, index) => {
+                      const stageState = index < stageIndex ? "done" : index === stageIndex ? (failed ? "failed" : "current") : "future";
+                      return (
+                        <li key={stage.key} className="min-w-0">
+                          <span className={`mb-2 block h-1 rounded-full ${
+                            stageState === "done" ? "bg-[var(--nx-success)]" :
+                            stageState === "current" ? "bg-[var(--nx-accent)]" :
+                            stageState === "failed" ? "bg-[var(--nx-error)]" : "bg-[var(--nx-border)]"
+                          }`} />
+                          <span className={`block truncate text-[0.625rem] leading-4 sm:text-[0.6875rem] ${
+                            stageState === "current" ? "font-semibold text-[var(--nx-accent)]" :
+                            stageState === "failed" ? "font-semibold text-[var(--nx-error)]" :
+                            stageState === "done" ? "text-[var(--nx-text-secondary)]" : "text-[var(--nx-text-subtle)]"
+                          }`}>
+                            {t(`orders.stage.${stage.key}` as Parameters<typeof t>[0])}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-[var(--nx-text-secondary)]">
+                      <span className="text-[var(--nx-text-muted)]">{t("orders.currentStatus")}: </span>
+                      {orderStatusLabel(locale, order.status)}
+                    </p>
+                    <p className="text-[0.6875rem] text-[var(--nx-text-subtle)]">
+                      {t("orders.itemCount", { count: order.items.length })}
+                    </p>
                   </div>
-                  <p className="mt-1.5 text-[0.6875rem] text-[var(--nx-text-muted)]">
-                    Stage {stageIndex >= 0 ? stageIndex + 1 : 0} of {HAPPY_PATH.length} —{" "}
-                    {order.items.length} item{order.items.length === 1 ? "" : "s"}
-                  </p>
                 </div>
               </article>
             );
