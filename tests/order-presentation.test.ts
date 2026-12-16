@@ -22,6 +22,7 @@ describe("order list presentation", () => {
     expect(orderBucket("AWAITING_CUSTOMER_PAYMENT")).toBe("customer");
     expect(orderBucket("AWAITING_ADMIN_APPROVAL")).toBe("attention");
     expect(orderBucket("PAYMENT_UNDER_VERIFICATION")).toBe("attention");
+    expect(orderBucket("DELIVERY_AUTHORIZED")).toBe("active");
     expect(orderBucket("SUPPLIER_CHECKING")).toBe("active");
     expect(orderBucket("COMPLETED")).toBe("closed");
   });

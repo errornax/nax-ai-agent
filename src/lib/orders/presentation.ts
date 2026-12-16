@@ -62,7 +62,6 @@ export function orderBucket(status: string): Exclude<OrderBucket, "all"> {
       "AWAITING_PURCHASE_APPROVAL",
       "QUALITY_CHECK",
       "QUALITY_APPROVED",
-      "DELIVERY_AUTHORIZED",
     ]).has(status)
   ) {
     return "attention";
