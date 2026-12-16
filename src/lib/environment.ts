@@ -25,13 +25,18 @@ export type DeploymentEnvironment = "production" | "staging" | "preview" | "deve
  * 3. NODE_ENV with heuristics
  */
 export function getDeploymentEnvironment(): DeploymentEnvironment {
-  // Explicit override - useful for testing or forced configuration
-  const explicitEnv = process.env.NAX_ENV?.toLowerCase().trim();
-  if (explicitEnv === "production" || explicitEnv === "staging" || explicitEnv === "preview" || explicitEnv === "development") {
-    return explicitEnv;
+  // NAX_ENV is honored ONLY when NODE_ENV is "test" (Vitest runs with
+  // NODE_ENV=test). In all other contexts, only VERCEL_ENV (platform-set)
+  // and NODE_ENV are trusted to prevent environment spoofing in production.
+  const isTest = process.env.NODE_ENV === "test" || process.env.VITEST === "true";
+  if (isTest) {
+    const explicitEnv = process.env.NAX_ENV?.toLowerCase().trim();
+    if (explicitEnv === "production" || explicitEnv === "staging" || explicitEnv === "preview" || explicitEnv === "development") {
+      return explicitEnv;
+    }
   }
 
-  // Vercel deployment environment
+  // Vercel deployment environment (platform-set, cannot be spoofed by user code)
   const vercelEnv = process.env.VERCEL_ENV?.toLowerCase().trim();
   if (vercelEnv === "production") return "production";
   if (vercelEnv === "staging") return "staging";

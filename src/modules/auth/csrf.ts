@@ -61,7 +61,11 @@ export async function validateCsrf(request: Request): Promise<boolean> {
       }
     }
 
-    return safeEqual(formToken, formToken);
+    // Double-submit: the cookie value must match a token echoed in the
+    // request body (hidden form field). Here we only have the cookie, so
+    // the form must have forwarded it via the header path above. Refuse
+    // the fallback rather than comparing the token to itself.
+    return false;
   }
 
   const store = await cookies();

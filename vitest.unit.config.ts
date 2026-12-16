@@ -34,6 +34,7 @@ export default defineConfig({
       "tests/rate-limiter.test.ts",
       "tests/storefront.test.ts",
       "tests/order-lifecycle.test.ts",
+      "tests/office-travel.test.ts",
     ],
     fileParallelism: false,
     env: {

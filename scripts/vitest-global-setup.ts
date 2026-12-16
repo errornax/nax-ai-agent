@@ -11,13 +11,17 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { PrismaClient } from "../src/generated/prisma";
 import { createTestAdmin } from "./test-fixtures";
 
-export const TEST_DATABASE_URL = "file:./integration-test.db";
+// Isolated local PostgreSQL test database (Docker container nexus-test-pg).
+// Allow override via env var; default is the local-only test container.
+export const TEST_DATABASE_URL =
+  process.env.TEST_DATABASE_URL ?? "postgresql://nax_test:nax_test_pw@127.0.0.1:5439/nax_test";
+export const TEST_DIRECT_URL = TEST_DATABASE_URL;
 
 const ROOT = process.cwd();
 const DB_PATH = join(ROOT, "prisma", "integration-test.db");
@@ -44,14 +48,42 @@ function run(bin: string, args: string[], env: Record<string, string>) {
   });
 }
 
-export default async function setup() {
-  // Start from a clean file, so the suite is repeatable.
-  if (existsSync(DB_PATH)) {
-    rmSync(DB_PATH);
+/**
+ * Reject any database URL that is not a local SQLite file. This guards
+ * against accidentally running the test setup against a remote (production)
+ * database. The check is applied to the resolved URL, not just the constant,
+ * so a stray `.env` cannot redirect the suite.
+ */
+function assertIsolatedDatabaseUrl(url: string): void {
+  // Only the explicitly approved local test database is allowed.
+  const allowed = "postgresql://nax_test:nax_test_pw@127.0.0.1:5439/nax_test";
+  if (url !== allowed) {
+    throw new Error(
+      `Refusing to run test setup against unapproved database URL: ${url}. ` +
+        "Only the isolated local test database on 127.0.0.1:5439/nax_test is permitted."
+    );
   }
+  if (/neon|aws|azure|supabase|prod/i.test(url)) {
+    throw new Error(`Refusing to run test setup against remote database URL: ${url}.`);
+  }
+}
 
-  // Build the schema from the migrations — the same path a deployment uses.
-  run(localBin("prisma"), ["migrate", "deploy"], { DATABASE_URL: TEST_DATABASE_URL });
+export default async function setup() {
+  // Hard guard: never allow the test setup to touch a remote database.
+  assertIsolatedDatabaseUrl(TEST_DATABASE_URL);
+  assertIsolatedDatabaseUrl(TEST_DIRECT_URL);
+
+  // Prisma CLI auto-loads .env (Neon Production credentials). To prevent
+  // this, the test environment overrides DATABASE_URL and DIRECT_URL via
+  // explicit env vars passed to the subprocess. The fail-closed guard above
+  // ensures only the local test URL is accepted. The .env file is NOT moved
+  // or renamed during test execution.
+  // Rebuild the schema from migrations against the isolated local database.
+  run(localBin("prisma"), ["migrate", "deploy", "--schema", "prisma/schema.prisma"], {
+    DATABASE_URL: TEST_DATABASE_URL,
+    DIRECT_URL: TEST_DIRECT_URL,
+    PRISMA_DISABLE_TELEMETRY: "true",
+  });
 
   // Seed the company roster, the supplier and the catalogue.
   run(localBin("tsx"), ["prisma/seed.ts"], { DATABASE_URL: TEST_DATABASE_URL });
@@ -62,6 +94,5 @@ export default async function setup() {
   await createTestAdmin(prisma);
   await prisma.$disconnect();
 
-  // Record the URL, so the setup script and the tests agree on it.
   writeFileSync(join(ROOT, ".test-database-url"), TEST_DATABASE_URL, "utf8");
 }

@@ -128,6 +128,7 @@ describe("API security", () => {
       "X-Frame-Options",
       "Referrer-Policy",
       "Permissions-Policy",
+      "Content-Security-Policy",
     ]);
     expect(securityHeaders().find((header) => header.key === "X-Frame-Options")?.value).toBe("DENY");
     expect(securityHeaders({ enableHsts: true }).map((header) => header.key)).toContain(

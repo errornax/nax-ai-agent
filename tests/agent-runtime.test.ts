@@ -26,6 +26,12 @@ import {
 
 const SECRET = "sk-test-runtime-not-a-real-key";
 
+// The agent runtime's live-provider path is guarded by shouldUseLiveAIModel(),
+// which is true only in Production. These tests exercise that path with a mock
+// fetch. NAX_ENV is honored in test environments (NODE_ENV=test) to allow
+// this without spoofing production in real deployments.
+process.env.NAX_ENV = "production";
+
 function liveSettings(overrides: Partial<AiSettings> = {}): AiSettings {
   return {
     ...DEFAULT_AI_SETTINGS,

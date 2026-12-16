@@ -22,6 +22,7 @@ import { logger } from "@/lib/logger";
 import { transitionOrder } from "@/lib/services/order-service";
 import { hasApproval, isDeliveryAuthorizationValid } from "@/lib/workflow/approvals";
 import { insertQueuedEmail } from "@/lib/services/email-service";
+import { resolveEmailProvider } from "@/lib/email/provider";
 import { OrderLockError, withOrderWriteLock, type OrderTx } from "@/lib/services/order-write-lock";
 import { assertTransition, isOrderStatus, type OrderStatus } from "@/lib/workflow/order-state-machine";
 
@@ -269,7 +270,7 @@ export function buildDeliveryEmail(input: {
   codes: string[];
   activationInstructions: string | null;
   supportContact: string | null;
-}): { subject: string; body: string } {
+}): { subject: string; html: string; text: string } {
   const subject = `Your ${input.productName} — order ${input.orderReference}`;
 
   const lines: string[] = [];
@@ -310,7 +311,13 @@ export function buildDeliveryEmail(input: {
   lines.push("Kind regards,");
   lines.push("NAX AI AGENT COMPANY — Digital Delivery");
 
-  return { subject, body: lines.join("\n") };
+  const text = lines.join("\n");
+  const html = text
+    .split("\n")
+    .map((line) => (line.trim() === "" ? "<br>" : `<p>${line}</p>`))
+    .join("\n");
+
+  return { subject, html, text };
 }
 
 const OPEN_DELIVERY_STATUSES = ["prepared", "authorized", "in_progress", "delivered"] as const;
@@ -549,7 +556,7 @@ export async function prepareDelivery(input: {
         orderId: input.orderId,
         recipient: order.customer.email,
         subject: email.subject,
-        body: email.body,
+        body: email.text,
         codeCount: codes.length,
         senderId: input.actorId ?? null,
       });
@@ -611,6 +618,9 @@ export async function recordDeliveryOutcome(input: {
               purchase: true,
               codes: true,
               inspections: { orderBy: { createdAt: "desc" }, take: 1 },
+              customer: true,
+              items: true,
+              storefrontItems: true,
             },
           },
         },
@@ -678,6 +688,42 @@ export async function recordDeliveryOutcome(input: {
         if (order.status === "DELIVERY_IN_PROGRESS") {
           await moveOrder(tx, delivery.orderId, order.status, "DELIVERED", input.actorId);
           await moveOrder(tx, delivery.orderId, "DELIVERED", "COMPLETED", input.actorId);
+        }
+
+        // Send delivery confirmation email to customer
+        try {
+          const emailProvider = resolveEmailProvider();
+          if (emailProvider.enabled) {
+            const codes = order.codes.filter((code) => code.status === "retrieved");
+            const emailContent = buildDeliveryEmail({
+              customerName: order.customer.name,
+              orderReference: order.reference,
+              productName: order.items[0]?.name ?? "your product",
+              codes: codes.map((code) => code.code),
+              activationInstructions: order.storefrontItems[0]?.deliveryInstructions ?? null,
+              supportContact: await supportContact(tx),
+            });
+
+            await emailProvider.provider.send({
+              to: order.customer.email,
+              subject: emailContent.subject,
+              html: emailContent.html,
+              text: emailContent.text,
+              idempotencyKey: `delivery-confirmation-${delivery.orderId}-${delivery.id}`,
+            });
+
+            logger.info("Delivery confirmation email sent", {
+              orderId: delivery.orderId,
+              deliveryId: delivery.id,
+            });
+          }
+        } catch (emailError) {
+          logger.error("Failed to send delivery confirmation email", {
+            orderId: delivery.orderId,
+            deliveryId: delivery.id,
+            error: emailError instanceof Error ? emailError.message : "unknown",
+          });
+          // Don't throw - email failure should not roll back the delivery
         }
       } else if (order.status === "DELIVERY_IN_PROGRESS") {
         await moveOrder(tx, delivery.orderId, order.status, "DELIVERY_FAILED", input.actorId);

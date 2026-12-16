@@ -54,6 +54,10 @@ export const integrations = {
     "Outbound email delivery for customer notification after an authorised delivery.",
     ["EMAIL_API_KEY", "EMAIL_FROM"],
   ),
+  otp: integration(
+    "Email OTP verification — HMAC secret for securing OTP hashes.",
+    ["OTP_HMAC_SECRET"],
+  ),
   alipay: integration(
     "Alipay Global (Antom) merchant API for supplier payment. Requires merchant onboarding and a signed commercial agreement.",
     ["ALIPAY_MERCHANT_ACCOUNT_ID", "ALIPAY_PRIVATE_KEY", "ALIPAY_PLATFORM_PUBLIC_KEY"],
@@ -69,6 +73,7 @@ export function integrationStatus(): Record<IntegrationName, boolean> {
     alRajhi: integrations.alRajhi.configured,
     supplier: integrations.supplier.configured,
     email: integrations.email.configured,
+    otp: integrations.otp.configured,
     alipay: integrations.alipay.configured,
   };
 }

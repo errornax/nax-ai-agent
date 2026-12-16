@@ -46,8 +46,15 @@ export async function requireEmployeeId(userId: string): Promise<string> {
  * Returns null when the user has no employee record.
  */
 export async function resolveEmployeeRole(userId: string): Promise<string | null> {
-  const employee = await prisma.employee.findUnique({
+  const user = await prisma.user.findUnique({
     where: { id: userId },
+    select: { employeeId: true },
+  });
+
+  if (!user?.employeeId) return null;
+
+  const employee = await prisma.employee.findUnique({
+    where: { id: user.employeeId },
     select: { role: true },
   });
 

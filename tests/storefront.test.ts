@@ -48,6 +48,7 @@ describe("checkout validation", () => {
     name: "A Customer",
     email: "customer@example.com",
     paymentMethodId: "test-account-id",
+    otp: "123456",
   };
 
   it("accepts a valid checkout", () => {

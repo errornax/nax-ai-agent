@@ -24,6 +24,7 @@ import {
   lockCheckoutCart,
 } from "@/lib/workflow/order-intake";
 import { deliverNewOrderNotice, recordNewOrderNotice } from "@/lib/email/new-order-notice";
+import { verifyOTP, invalidateOTP } from "@/lib/services/email-verification";
 
 export const CheckoutSchema = z.object({
   name: z.string().trim().min(2, "Please enter your full name.").max(120),
@@ -31,6 +32,7 @@ export const CheckoutSchema = z.object({
   phone: z.string().trim().max(40).optional(),
   paymentMethodId: z.string().trim().min(1).max(80).nullable().optional(),
   notes: z.string().trim().max(1000).optional(),
+  otp: z.string().trim().length(6, "Verification code must be 6 digits."),
 });
 
 export type CheckoutInput = z.infer<typeof CheckoutSchema>;
@@ -84,6 +86,18 @@ export async function placeOrder(
     throw new CheckoutError(parsed.error.issues[0]?.message ?? "Invalid checkout details.");
   }
   const input = parsed.data;
+
+  // Verify OTP before proceeding
+  const otpResult = await verifyOTP(input.email, input.otp);
+  if (!otpResult.verified) {
+    if (otpResult.expired) {
+      throw new CheckoutError("The verification code has expired. Please request a new one.");
+    }
+    if (otpResult.maxAttemptsExceeded) {
+      throw new CheckoutError("Too many failed attempts. Please request a new code.");
+    }
+    throw new CheckoutError("Invalid verification code. Please try again.");
+  }
 
   const problems = await validateCart(cartToken);
   if (problems.length > 0) {
@@ -243,6 +257,8 @@ export async function placeOrder(
   );
 
   if (placed.created) {
+    // Invalidate OTP after successful order creation
+    await invalidateOTP(input.email);
     try {
       await deliverNewOrderNotice(placed.orderId);
     } catch (error) {

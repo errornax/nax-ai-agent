@@ -6,6 +6,13 @@ import reactHooksPlugin from 'eslint-plugin-react-hooks';
 import importPlugin from 'eslint-plugin-import';
 
 export default [
+  {
+    ignores: [
+      '**/.next/**',
+      '**/.next/dev/**',
+      '**/.next/types/**',
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   ...tseslint.configs.stylistic,
@@ -48,6 +55,12 @@ export default [
     },
 
     settings: {
+      'import/resolver': {
+        typescript: {
+          alwaysTryTypes: true,
+          project: './tsconfig.json',
+        },
+      },
       react: {
         version: '19.2',
       },

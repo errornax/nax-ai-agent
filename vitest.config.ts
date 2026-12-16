@@ -8,7 +8,10 @@ import path from "node:path";
  * URL is set here rather than inherited from `.env`. The global setup
  * builds this database from the Prisma migrations before the suite runs.
  */
-const TEST_DATABASE_URL = "file:./integration-test.db";
+const TEST_DATABASE_URL =
+  process.env.TEST_DATABASE_URL ?? "postgresql://nax_test:nax_test_pw@127.0.0.1:5439/nax_test";
+const TEST_OTP_HMAC_SECRET =
+  process.env.OTP_HMAC_SECRET ?? "a".repeat(64); // 64 hex chars of 'a' for testing
 
 export default defineConfig({
   test: {
@@ -19,6 +22,8 @@ export default defineConfig({
     // one named in `.env`.
     env: {
       DATABASE_URL: TEST_DATABASE_URL,
+      DIRECT_URL: TEST_DATABASE_URL,
+      OTP_HMAC_SECRET: TEST_OTP_HMAC_SECRET,
     },
     // The integration tests share one database file, so they must not run
     // concurrently with each other.

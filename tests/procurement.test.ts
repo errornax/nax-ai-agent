@@ -112,7 +112,7 @@ describe("alipay response parsing", () => {
 
 describe("delivery email", () => {
   it("includes the product, order, code, instructions and support", () => {
-    const { subject, body } = buildDeliveryEmail({
+    const { subject, text } = buildDeliveryEmail({
       customerName: "Aisha Buyer",
       orderReference: "NX-2026-000001",
       productName: "Studio Suite",
@@ -122,16 +122,16 @@ describe("delivery email", () => {
     });
 
     expect(subject).toContain("NX-2026-000001");
-    expect(body).toContain("Aisha Buyer");
-    expect(body).toContain("Studio Suite");
-    expect(body).toContain("NX-2026-000001");
-    expect(body).toContain("ABCD-1234-EFGH");
-    expect(body).toContain("Go to the product site");
-    expect(body).toContain("support@example.com");
+    expect(text).toContain("Aisha Buyer");
+    expect(text).toContain("Studio Suite");
+    expect(text).toContain("NX-2026-000001");
+    expect(text).toContain("ABCD-1234-EFGH");
+    expect(text).toContain("Go to the product site");
+    expect(text).toContain("support@example.com");
   });
 
   it("lists every code when there is more than one", () => {
-    const { body } = buildDeliveryEmail({
+    const { text } = buildDeliveryEmail({
       customerName: "Buyer",
       orderReference: "NX-1",
       productName: "Suite",
@@ -140,8 +140,8 @@ describe("delivery email", () => {
       supportContact: null,
     });
 
-    expect(body).toContain("CODE-AAA");
-    expect(body).toContain("CODE-BBB");
+    expect(text).toContain("CODE-AAA");
+    expect(text).toContain("CODE-BBB");
   });
 });
 

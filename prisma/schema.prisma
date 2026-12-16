@@ -1087,6 +1087,25 @@ model OrderEmailNotice {
 }
 
 
+/// Email verification OTP for customer checkout.
+///
+/// The OTP is stored as a secure hash. Plaintext codes are never persisted.
+/// Each email can have at most one active verification at a time.
+/// A new code invalidates the previous one. Verified codes are marked used and cannot be reused.
+model EmailVerification {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  codeHash      String
+  attempts      Int      @default(0)
+  maxAttempts   Int      @default(5)
+  expiresAt     DateTime
+  verifiedAt    DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([expiresAt])
+}
+
 model AuditLog {
   id         String   @id @default(cuid())
   // The entity type and id the change was applied to.
