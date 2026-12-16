@@ -26,18 +26,18 @@ export function OfficeLighting() {
   return (
     <group>
       {/* A warm ambient, which stands in for the bounce light a real room has. */}
-      <ambientLight intensity={0.72} color="#f4ece0" />
+      <ambientLight intensity={0.48} color="#f4ece0" />
 
       {/* The sky/ground fill. Warm above, cooler and darker from the floor. */}
-      <hemisphereLight intensity={0.55} color="#fdf6ea" groundColor="#a89e90" />
+      <hemisphereLight intensity={0.42} color="#fdf6ea" groundColor="#928879" />
 
       {/* The daylight through the windows. */}
       <directionalLight
         position={sunPosition.toArray()}
-        intensity={1.55}
+        intensity={1.85}
         color="#fff8ec"
         castShadow
-        shadow-mapSize={[2048, 2048]}
+        shadow-mapSize={[1024, 1024]}
         shadow-camera-left={-30}
         shadow-camera-right={30}
         shadow-camera-top={32}
@@ -50,12 +50,12 @@ export function OfficeLighting() {
 
       {/* A soft fill from the opposite side, so the shadowed faces of the
           furniture are not black. */}
-      <directionalLight position={[16, 12, 20]} intensity={0.42} color="#f0ece4" />
+      <directionalLight position={[16, 12, 20]} intensity={0.34} color="#e8edf2" />
 
       {/* A gentle warm bounce from the middle of the floor. */}
       <pointLight
         position={[0, 4.5, 2]}
-        intensity={28}
+        intensity={18}
         distance={44}
         decay={2}
         color="#ffeed6"

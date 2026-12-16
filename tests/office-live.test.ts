@@ -13,6 +13,7 @@ import {
   CANCELLED_ORDER_STATUS,
   COMPLETED_ORDER_STATUSES,
   isPersistedOrderStatus,
+  loadOfficeEmployees,
   loadOfficeMetrics,
 } from "@/lib/office/data";
 import { createOfficeShellState, officeShellReducer } from "@/lib/office/live-state";
@@ -301,7 +302,7 @@ describe("office snapshot", () => {
       expect(body.metrics.currency).toBe("SAR");
       expect(typeof body.metrics.completedOrders).toBe("number");
       expect(typeof body.metrics.pendingOrders).toBe("number");
-      expect(typeof body.metrics.verifiedRevenue).toBe("number");
+      expect(typeof body.metrics.verifiedRevenue).toBe("string");
       expect(Array.isArray(body.tasks)).toBe(true);
       expect(body.activity.some((entry) => entry.action === "office.snapshot.test")).toBe(true);
       expect(body.activity[0]).not.toHaveProperty("detail");
@@ -329,6 +330,70 @@ describe("office snapshot", () => {
         activity: [{ id: "a1", action: "order.created", actorName: null, createdAt: "", detail: {} }],
       }),
     ).toBe(false);
+  });
+});
+
+describe("office task lifecycle snapshot", () => {
+  it("reflects persisted assignment, execution, completion, failure, and reassignment data", async () => {
+    const suffix = `${Date.now()}`;
+    const employeeA = await prisma.employee.create({
+      data: { name: "Workflow A", role: `office_test_a_${suffix}`, title: "Workflow test", agentStatus: "idle" },
+    });
+    const employeeB = await prisma.employee.create({
+      data: { name: "Workflow B", role: `office_test_b_${suffix}`, title: "Workflow test", agentStatus: "idle" },
+    });
+    await prisma.workstation.create({
+      data: { employeeId: employeeA.id, label: "Test desk A", x: 2, z: 1, rotationY: Math.PI },
+    });
+    await prisma.workstation.create({
+      data: { employeeId: employeeB.id, label: "Test desk B", x: 4, z: 1, rotationY: Math.PI },
+    });
+    let task = await prisma.task.create({
+      data: { title: `${MARKER} lifecycle`, employeeId: employeeA.id, status: "assigned", kind: "answer_question" },
+    });
+
+    try {
+      let rows = await loadOfficeEmployees();
+      expect(rows.find((row) => row.id === employeeA.id)).toEqual(
+        expect.objectContaining({ presence: "assigned", atWork: true, taskStatus: "assigned", workX: 2 }),
+      );
+
+      task = await prisma.task.update({ where: { id: task.id }, data: { status: "in_progress", startedAt: new Date() } });
+      rows = await loadOfficeEmployees();
+      expect(rows.find((row) => row.id === employeeA.id)).toEqual(
+        expect.objectContaining({ presence: "working", taskStatus: "in_progress" }),
+      );
+
+      task = await prisma.task.update({ where: { id: task.id }, data: { status: "completed", completedAt: new Date() } });
+      rows = await loadOfficeEmployees();
+      expect(rows.find((row) => row.id === employeeA.id)).toEqual(
+        expect.objectContaining({ presence: "completed", atWork: false, lastCompletedAt: task.completedAt?.toISOString() }),
+      );
+
+      task = await prisma.task.update({
+        where: { id: task.id },
+        data: { employeeId: employeeB.id, status: "assigned", completedAt: null, startedAt: null, result: null },
+      });
+      rows = await loadOfficeEmployees();
+      expect(rows.find((row) => row.id === employeeA.id)?.presence).toBe("idle");
+      expect(rows.find((row) => row.id === employeeB.id)).toEqual(
+        expect.objectContaining({ presence: "assigned", atWork: true, workX: 4 }),
+      );
+
+      task = await prisma.task.update({
+        where: { id: task.id },
+        data: { status: "failed", completedAt: new Date(), result: "Provider failed token=do-not-leak" },
+      });
+      await prisma.employee.update({ where: { id: employeeB.id }, data: { agentStatus: "error" } });
+      rows = await loadOfficeEmployees();
+      const failedEmployee = rows.find((row) => row.id === employeeB.id);
+      expect(failedEmployee).toEqual(expect.objectContaining({ presence: "error", taskStatus: "failed" }));
+      expect(failedEmployee?.failureDetail).toBe("Provider failed token=[redacted]");
+    } finally {
+      await prisma.task.delete({ where: { id: task.id } });
+      await prisma.workstation.deleteMany({ where: { employeeId: { in: [employeeA.id, employeeB.id] } } });
+      await prisma.employee.deleteMany({ where: { id: { in: [employeeA.id, employeeB.id] } } });
+    }
   });
 });
 

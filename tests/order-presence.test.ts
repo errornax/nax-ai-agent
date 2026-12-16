@@ -81,6 +81,7 @@ describe("order intake presence", () => {
       workZ: seat!.z,
       atWork: true,
       presence: "waiting" as const,
+      rotationY: seat!.rotationY,
     };
     let frame: TravelFrame = {
       id: "reviewer",
@@ -88,6 +89,7 @@ describe("order intake presence", () => {
       z: stand!.z,
       presence: "assigned" as const,
       progress: 0,
+      rotationY: seat!.rotationY,
     };
     const seen = new Set<string>();
     for (let step = 0; step < 30; step += 1) {

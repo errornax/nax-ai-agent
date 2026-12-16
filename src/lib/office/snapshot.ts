@@ -9,7 +9,7 @@
 import type { OfficeEmployee, OfficeMetrics, OfficeTask } from "@/lib/types";
 
 /** How often the open office asks for a new snapshot. */
-export const DEFAULT_OFFICE_POLL_INTERVAL_MS = 15_000;
+export const DEFAULT_OFFICE_POLL_INTERVAL_MS = 2_000;
 
 /**
  * One line of recent company activity.

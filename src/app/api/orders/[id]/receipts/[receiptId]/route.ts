@@ -23,12 +23,12 @@ const ALLOWED: ReadonlySet<string> = new Set([
  */
 export async function GET(
   request: Request,
-  context: { params: Promise<{ orderId: string; receiptId: string }> },
+  context: { params: Promise<{ id: string; receiptId: string }> },
 ) {
   const auth = await enforceApiPermission("orders.view");
   if (auth instanceof Response) return auth;
 
-  const { orderId, receiptId } = await context.params;
+  const { id: orderId, receiptId } = await context.params;
   const disposition = new URL(request.url).searchParams.get("disposition");
   const kind = disposition === "attachment" ? "attachment" : "inline";
 

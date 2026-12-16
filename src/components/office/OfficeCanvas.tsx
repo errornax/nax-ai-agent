@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { OrbitControls } from "@react-three/drei";
+import { Html, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import { OfficeArchitecture } from "@/components/office/OfficeArchitecture";
 import { OfficeLighting } from "@/components/office/OfficeLighting";
@@ -16,6 +16,7 @@ import { useI18n } from "@/components/providers/I18nProvider";
 import { employeeDisplayName } from "@/lib/employees/display-name";
 import { appearanceFor } from "@/lib/office/appearance";
 import { DEPARTMENT_BY_ID, DEPARTMENTS, OFFICE_BOUNDS } from "@/lib/office/floor-plan";
+import { isRecentCompletion } from "@/lib/office/presence";
 import type { OfficeActivity, OfficeEmployee } from "@/lib/types";
 
 interface OfficeCanvasProps {
@@ -119,6 +120,37 @@ export function characterStateFor(employee: { presence?: string; activity: Offic
   return animationFor(employee.activity);
 }
 
+function presenceBadge(employee: OfficeEmployee, now: number, locale: "en" | "ar"): { key: string; label: string; tone: string } {
+  const completed =
+    employee.taskStatus === "completed" &&
+    !employee.atWork &&
+    isRecentCompletion(employee.lastCompletedAt, now);
+  const presence = completed ? "completed" : employee.presence;
+  const labels: Record<string, { en: string; ar: string }> = {
+    idle: { en: "IDLE", ar: "متاح" },
+    assigned: { en: "ASSIGNED", ar: "مُكلّف" },
+    moving: { en: "WALKING", ar: "يتحرك" },
+    working: { en: "WORKING", ar: "يعمل" },
+    waiting: { en: "WAITING", ar: "بانتظار" },
+    completed: { en: "COMPLETED", ar: "مكتمل" },
+    error: { en: "ERROR", ar: "خطأ" },
+  };
+  const tones: Record<string, string> = {
+    idle: "border-white/30 bg-slate-950/70 text-slate-100",
+    assigned: "border-amber-200/40 bg-slate-950/75 text-amber-100",
+    moving: "border-sky-200/40 bg-slate-950/75 text-sky-100",
+    working: "border-emerald-200/50 bg-slate-950/75 text-emerald-100",
+    waiting: "border-amber-200/40 bg-slate-950/75 text-amber-100",
+    completed: "border-teal-200/50 bg-slate-950/75 text-teal-100",
+    error: "border-rose-200/50 bg-slate-950/75 text-rose-100",
+  };
+  return {
+    key: presence,
+    label: labels[presence]?.[locale] ?? labels.idle[locale],
+    tone: tones[presence] ?? tones.idle,
+  };
+}
+
 /**
  * The 3D office.
  *
@@ -181,15 +213,15 @@ export function OfficeCanvas({
     <div className="relative h-full w-full overflow-hidden rounded-[11px] bg-[#e8e2d9]">
       <Canvas
         shadows
-        dpr={[1, 1.75]}
+        dpr={[1, 1.5]}
         camera={{ position: [11, 13, 12], fov: 42, near: 0.1, far: 220 }}
         gl={{ antialias: true, powerPreference: "high-performance" }}
         onCreated={(state) => {
           const { scene, gl } = state;
-          scene.background = new THREE.Color("#e6ded2");
-          scene.fog = new THREE.Fog("#e6ded2", 70, 145);
+          scene.background = new THREE.Color("#e7e3dd");
+          scene.fog = new THREE.Fog("#e7e3dd", 70, 145);
           gl.toneMapping = THREE.ACESFilmicToneMapping;
-          gl.toneMappingExposure = 1.02;
+          gl.toneMappingExposure = 1.08;
 
           // A development-only handle so the scene can be inspected from a
           // browser test: how many meshes, how many employees, where they
@@ -235,6 +267,8 @@ export function OfficeCanvas({
 
           {employees.map((employee) => {
             const displayName = employeeDisplayName(employee.role, locale, employee.name);
+            const appearance = appearanceFor(employee.id, employee.rawAvatar);
+            const badge = presenceBadge(employee, Date.now(), locale);
             return (
             <group
               key={employee.id}
@@ -250,13 +284,31 @@ export function OfficeCanvas({
               }}
             >
               <EmployeeCharacter
-                appearance={appearanceFor(employee.id, employee.rawAvatar)}
+                appearance={appearance}
                 state={characterStateFor(employee)}
                 name={displayName}
                 selected={selectedId === employee.id}
                 accent={employee.accentColor}
                 onSelect={() => selectEmployee(employee.id)}
               />
+              <Html position={[0, appearance.height + 0.38, 0]} center distanceFactor={10} className="pointer-events-none select-none">
+                <div
+                  aria-label={`${displayName}: ${badge.label}`}
+                  className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-semibold tracking-[0.08em] shadow-lg backdrop-blur-md transition-all duration-200 ${badge.tone}`}
+                  style={{ animation: "officeStatusAppear 220ms ease-out both" }}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      badge.key === "working" ? "animate-pulse bg-emerald-400 shadow-[0_0_9px_#4ade80]" :
+                      badge.key === "error" ? "bg-rose-400 shadow-[0_0_7px_#fb7185]" :
+                      badge.key === "completed" ? "bg-teal-300 shadow-[0_0_7px_#5eead4]" :
+                      badge.key === "moving" ? "bg-sky-300" :
+                      badge.key === "assigned" || badge.key === "waiting" ? "bg-amber-300" : "bg-slate-300"
+                    }`}
+                  />
+                  {badge.label}
+                </div>
+              </Html>
             </group>
             );
           })}

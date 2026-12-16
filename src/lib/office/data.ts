@@ -15,6 +15,7 @@ import { moneyString } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
 import { DEPARTMENTS, DEPARTMENT_BY_ID, seatFor, standFor } from "@/lib/office/floor-plan";
 import { activityForPresence } from "@/lib/office/travel";
+import { safeOfficeFailureDetail } from "@/lib/office/error-detail";
 import {
   isOpenTaskStatus,
   settledPresence,
@@ -87,6 +88,8 @@ export async function loadOfficeEmployees(): Promise<OfficeEmployee[]> {
     const tasks = employee.tasks;
     const openTasks = tasks.filter((task) => isOpenTaskStatus(task.status));
     const doneTasks = tasks.filter((task) => task.status === "completed");
+    const latestCompletion = doneTasks.find((task) => task.completedAt)?.completedAt ?? null;
+    const latestFailure = tasks.find((task) => task.status === "failed") ?? null;
     const primary =
       openTasks.find((task) => task.status === "in_progress") ?? openTasks[0] ?? null;
     const presence = settledPresence({
@@ -95,6 +98,7 @@ export async function loadOfficeEmployees(): Promise<OfficeEmployee[]> {
         status: task.status,
         orderStatus: task.order?.status ?? null,
       })),
+      lastCompletedAt: latestCompletion,
     });
     const atWork = shouldStandAtWorkstation(presence, openTasks.length > 0);
     const homeX = stand?.x ?? seat?.x ?? workstation?.x ?? department?.x ?? 0;
@@ -133,12 +137,14 @@ export async function loadOfficeEmployees(): Promise<OfficeEmployee[]> {
       meetingTitle: null,
       presence,
       atWork,
+      lastCompletedAt: latestCompletion?.toISOString() ?? null,
+      failureDetail: presence === "error" ? safeOfficeFailureDetail(latestFailure?.result) : null,
       homeX,
       homeZ,
       workX,
       workZ,
       taskKind: primary?.kind ?? null,
-      taskStatus: primary?.status ?? (doneTasks[0]?.status ?? null),
+      taskStatus: primary?.status ?? doneTasks[0]?.status ?? latestFailure?.status ?? null,
       orderReference: primary?.order?.reference ?? null,
     };
   });
@@ -237,6 +243,8 @@ export async function loadOfficeTasks(limit = 12): Promise<OfficeTask[]> {
     assigneeId: task.employeeId,
     assigneeName: task.employee?.name ?? null,
     createdAt: task.createdAt.toISOString(),
+    startedAt: task.startedAt?.toISOString() ?? null,
+    completedAt: task.completedAt?.toISOString() ?? null,
   }));
 }
 

@@ -21,6 +21,8 @@ export interface TravelBody {
   atWork: boolean;
   /** The settled presence, before travel changes it to `moving`. */
   presence: OfficePresence;
+  /** Existing workstation orientation; home uses the same room-facing yaw. */
+  rotationY: number;
 }
 
 export interface TravelFrame {
@@ -29,24 +31,33 @@ export interface TravelFrame {
   z: number;
   presence: OfficePresence;
   progress: number;
+  rotationY: number;
 }
 
 export function initialTravel(body: TravelBody): TravelFrame {
   return {
     id: body.id,
-    x: body.atWork ? body.workX : body.homeX,
-    z: body.atWork ? body.workZ : body.homeZ,
-    presence: body.presence,
-    progress: 1,
+    // Start at the existing standing position. A first snapshot that already
+    // contains an assignment must still produce a visible walk, not a snap.
+    x: body.homeX,
+    z: body.homeZ,
+    presence: body.atWork ? "assigned" : body.presence,
+    progress: body.atWork ? 0 : 1,
+    rotationY: body.rotationY,
   };
+}
+
+function rotateToward(current: number, target: number, amount: number): number {
+  const delta = Math.atan2(Math.sin(target - current), Math.cos(target - current));
+  return current + delta * Math.min(1, Math.max(0, amount));
 }
 
 /**
  * Advance one character toward the target implied by the stored task.
  *
- * A newly observed employee starts at that target. A later change of target
- * walks them there. The displayed state is `assigned` at the first instant of
- * a new assignment, `moving` along the way, and the settled state on arrival.
+ * Employees begin from their standing point and walk to a changed target.
+ * The displayed state is `assigned` at the first instant, `moving` along the
+ * route, and the backend-derived settled state on arrival.
  */
 export function stepTravel(
   frame: TravelFrame,
@@ -59,6 +70,8 @@ export function stepTravel(
   const dx = goalX - frame.x;
   const dz = goalZ - frame.z;
   const distance = Math.hypot(dx, dz);
+  const targetRotation = distance <= ARRIVAL_DISTANCE ? body.rotationY : Math.atan2(dx, dz);
+  const rotationY = rotateToward(frame.rotationY, targetRotation, Math.max(0, dtSeconds) * 7);
 
   if (distance <= ARRIVAL_DISTANCE) {
     return {
@@ -67,6 +80,7 @@ export function stepTravel(
       z: goalZ,
       presence: body.presence,
       progress: 1,
+      rotationY: rotateToward(rotationY, body.rotationY, Math.max(0, dtSeconds) * 7),
     };
   }
 
@@ -82,6 +96,7 @@ export function stepTravel(
       z: goalZ,
       presence: body.presence,
       progress: 1,
+      rotationY: rotateToward(rotationY, body.rotationY, Math.max(0, dtSeconds) * 7),
     };
   }
   const originX = body.atWork ? body.homeX : body.workX;
@@ -92,7 +107,7 @@ export function stepTravel(
   let presence: OfficePresence = "moving";
   if (progress <= 0.001 && body.presence === "assigned") presence = "assigned";
 
-  return { id: body.id, x, z, presence, progress };
+  return { id: body.id, x, z, presence, progress, rotationY };
 }
 
 /** The pose that matches a presented presence. Walking is chosen by the scene. */

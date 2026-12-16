@@ -55,7 +55,7 @@ export function useOfficeMaterials() {
       stoneInset: new THREE.MeshStandardMaterial({ color: "#c3b9aa", roughness: 0.82, metalness: 0.02 }),
       charcoal: new THREE.MeshStandardMaterial({ color: "#2b2b2e", roughness: 0.48, metalness: 0.28 }),
       metal: new THREE.MeshStandardMaterial({ color: "#a8a8a4", roughness: 0.36, metalness: 0.72 }),
-      metalDark: new THREE.MeshStandardMaterial({ color: "#4a4a4c", roughness: 0.42, metalness: 0.6 }),
+      metalDark: new THREE.MeshStandardMaterial({ color: "#62686a", roughness: 0.38, metalness: 0.52 }),
       glass: new THREE.MeshPhysicalMaterial({
         color: "#dfe9e6",
         transparent: true,

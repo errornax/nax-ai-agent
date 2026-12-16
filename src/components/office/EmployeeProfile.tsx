@@ -189,6 +189,15 @@ function ProfileDetails({
             {employee.orderReference}
           </p>
         ) : null}
+        {employee.failureDetail ? (
+          <p
+            className="mt-2 rounded-[7px] border border-[var(--nx-error-border)] bg-[var(--nx-error-muted)] px-2.5 py-2 text-[0.6875rem] leading-relaxed text-[var(--nx-error)]"
+            role="status"
+          >
+            <span className="font-semibold">{isArabic ? "تفاصيل الخطأ: " : "Task error: "}</span>
+            {employee.failureDetail}
+          </p>
+        ) : null}
       </div>
 
       {/* The assigned work. */}

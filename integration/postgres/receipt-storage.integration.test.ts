@@ -23,7 +23,7 @@ vi.mock("next/headers", () => ({
   }),
 }));
 
-const { GET } = await import("@/app/api/orders/[orderId]/receipts/[receiptId]/route");
+const { GET } = await import("@/app/api/orders/[id]/receipts/[receiptId]/route");
 
 const EXECUTE = process.env.NAX_EXECUTE_POSTGRES_INTEGRATION === "1";
 
@@ -172,18 +172,18 @@ describe.skipIf(!EXECUTE)("private payment receipts", () => {
 
     cookieJar.value = undefined;
     const anonymous = await GET(new Request("http://localhost/receipt"), {
-      params: Promise.resolve({ orderId: order.id, receiptId: stored.receiptId }),
+      params: Promise.resolve({ id: order.id, receiptId: stored.receiptId }),
     });
     expect(anonymous.status).toBe(401);
 
     cookieJar.value = sessionToken;
     const wrongOrder = await GET(new Request("http://localhost/receipt"), {
-      params: Promise.resolve({ orderId: other.id, receiptId: stored.receiptId }),
+      params: Promise.resolve({ id: other.id, receiptId: stored.receiptId }),
     });
     expect(wrongOrder.status).toBe(404);
 
     const preview = await GET(new Request("http://localhost/receipt?disposition=inline"), {
-      params: Promise.resolve({ orderId: order.id, receiptId: image.receiptId }),
+      params: Promise.resolve({ id: order.id, receiptId: image.receiptId }),
     });
     expect(preview.status).toBe(200);
     expect(preview.headers.get("content-type")).toBe("image/png");
@@ -194,7 +194,7 @@ describe.skipIf(!EXECUTE)("private payment receipts", () => {
     expect(previewBytes.equals(png)).toBe(true);
 
     const download = await GET(new Request("http://localhost/receipt?disposition=attachment"), {
-      params: Promise.resolve({ orderId: order.id, receiptId: stored.receiptId }),
+      params: Promise.resolve({ id: order.id, receiptId: stored.receiptId }),
     });
     expect(download.status).toBe(200);
     expect(download.headers.get("content-type")).toBe("application/pdf");

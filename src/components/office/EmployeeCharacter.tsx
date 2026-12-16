@@ -157,19 +157,15 @@ export function EmployeeCharacter({
     [appearance.hair],
   );
 
-  const isWorking =
-    state === "working" ||
-    state === "typing" ||
-    state === "reading" ||
-    state === "reviewing";
-
   useFrame((_, delta) => {
     clock.current += delta;
     const t = clock.current;
 
     if (group.current) {
-      // A very small breathing motion, so the figure is not frozen.
-      group.current.position.y = Math.sin(t * 1.3) * 0.006;
+      // Natural idle breathing; walking uses a subtle, stride-synchronised rise.
+      const breathing = Math.sin(t * 1.25) * 0.012;
+      const walkingBob = state === "walking" ? Math.abs(Math.sin(t * 5.5)) * 0.018 : 0;
+      group.current.position.y = breathing + walkingBob;
     }
 
     if (head.current) {
@@ -186,14 +182,24 @@ export function EmployeeCharacter({
 
       // In a discussion the head turns toward the person speaking.
       const targetYaw =
-        state === "discussing" ? Math.sin(t * 0.9) * 0.24 : state === "meeting" ? Math.sin(t * 0.5) * 0.12 : 0;
+        state === "discussing" ? Math.sin(t * 0.9) * 0.24 :
+        state === "meeting" ? Math.sin(t * 0.5) * 0.12 :
+        state === "idle" ? Math.sin(t * 0.32) * 0.075 : 0;
 
       head.current.rotation.y += (targetYaw - head.current.rotation.y) * 0.08;
       head.current.rotation.z = 0;
     }
 
     if (leftArm.current && rightArm.current) {
-      if (state === "typing" || state === "working") {
+      if (state === "walking") {
+        // Reuse the existing body rig for a restrained, coordinated gait.
+        const swing = Math.sin(t * 5.5) * 0.34;
+        // Arms counter-swing against the opposite leg, as in a natural gait.
+        leftArm.current.rotation.x += (-swing - leftArm.current.rotation.x) * 0.22;
+        rightArm.current.rotation.x += (swing - rightArm.current.rotation.x) * 0.22;
+        leftArm.current.rotation.z += (0.12 - leftArm.current.rotation.z) * 0.12;
+        rightArm.current.rotation.z += (-0.12 - rightArm.current.rotation.z) * 0.12;
+      } else if (state === "typing" || state === "working") {
         // Both forearms rest on the desk, with a light typing motion.
         leftArm.current.rotation.x += (-1.15 - leftArm.current.rotation.x) * 0.1;
         rightArm.current.rotation.x += (-1.15 - rightArm.current.rotation.x) * 0.1;
@@ -251,7 +257,7 @@ export function EmployeeCharacter({
         rightArm.current.rotation.z = -0.5;
       } else {
         // Idle: arms rest at the sides with a slight sway.
-        const sway = Math.sin(t * 1.1) * 0.035;
+        const sway = Math.sin(t * 0.85) * 0.045;
         leftArm.current.rotation.x += (sway - leftArm.current.rotation.x) * 0.08;
         rightArm.current.rotation.x += (-sway - rightArm.current.rotation.x) * 0.08;
         leftArm.current.rotation.z += (0.09 - leftArm.current.rotation.z) * 0.08;
@@ -261,12 +267,13 @@ export function EmployeeCharacter({
 
     if (leftLeg.current && rightLeg.current) {
       if (state === "walking") {
-        const stride = Math.sin(t * 5.5) * 0.5;
+        const stride = Math.sin(t * 5.5) * 0.48;
         leftLeg.current.rotation.x = stride;
         rightLeg.current.rotation.x = -stride;
       } else {
-        leftLeg.current.rotation.x += (0 - leftLeg.current.rotation.x) * 0.1;
-        rightLeg.current.rotation.x += (0 - rightLeg.current.rotation.x) * 0.1;
+        const idleShift = state === "idle" ? Math.sin(t * 0.8) * 0.018 : 0;
+        leftLeg.current.rotation.x += (idleShift - leftLeg.current.rotation.x) * 0.08;
+        rightLeg.current.rotation.x += (-idleShift - rightLeg.current.rotation.x) * 0.08;
       }
     }
 
@@ -277,6 +284,9 @@ export function EmployeeCharacter({
       else if (state === "reading") targetLean = 0.16;
       else if (state === "reviewing") targetLean = 0.08;
       else if (state === "presenting") targetLean = -0.04;
+
+      if (state === "idle") targetLean = Math.sin(t * 0.55) * 0.012;
+      else if (state === "walking") targetLean = 0.035;
 
       torso.current.rotation.x += (targetLean - torso.current.rotation.x) * 0.08;
     }

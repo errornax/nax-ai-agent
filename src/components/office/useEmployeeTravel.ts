@@ -13,6 +13,7 @@ function travelBody(employee: OfficeEmployee) {
     workZ: employee.workZ,
     atWork: employee.atWork,
     presence: employee.presence,
+    rotationY: employee.rotationY,
   };
 }
 
@@ -21,6 +22,7 @@ function applyFrame(employee: OfficeEmployee, frame: TravelFrame): OfficeEmploye
     ...employee,
     x: frame.x,
     z: frame.z,
+    rotationY: frame.rotationY,
     presence: frame.presence,
     activity: activityForPresence(frame.presence),
     statusColor: STATUS_COLORS[frame.presence] ?? employee.statusColor,
@@ -30,8 +32,8 @@ function applyFrame(employee: OfficeEmployee, frame: TravelFrame): OfficeEmploye
 /**
  * Present employees at the position implied by their stored task.
  *
- * The first observation places someone at the current target. A later change
- * walks them between the standing point and the workstation.
+ * New characters begin at their existing standing position; assignments,
+ * completion, cancellation, and reassignment move them toward stored targets.
  */
 export function usePresentedEmployees(employees: OfficeEmployee[]): OfficeEmployee[] {
   const frames = useRef(new Map<string, TravelFrame>());
@@ -42,6 +44,7 @@ export function usePresentedEmployees(employees: OfficeEmployee[]): OfficeEmploy
   useEffect(() => {
     let frameId = 0;
     let last = performance.now();
+    let lastPublish = 0;
 
     const tick = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000);
@@ -64,7 +67,10 @@ export function usePresentedEmployees(employees: OfficeEmployee[]): OfficeEmploy
         if (!seen.has(id)) frames.current.delete(id);
       }
 
-      if (moving) setVersion((value) => value + 1);
+      if (moving && now - lastPublish >= 33) {
+        lastPublish = now;
+        setVersion((value) => value + 1);
+      }
       frameId = window.requestAnimationFrame(tick);
     };
 

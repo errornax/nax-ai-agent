@@ -58,11 +58,14 @@ export interface PresenceTask {
 export function settledPresence(input: {
   agentStatus: string;
   openTasks: PresenceTask[];
+  lastCompletedAt?: string | Date | null;
+  now?: number;
 }): OfficePresence {
   const open = input.openTasks.filter((task) => isOpenTaskStatus(task.status));
 
   if (open.length === 0) {
-    return input.agentStatus === "error" ? "error" : "idle";
+    if (input.agentStatus === "error") return "error";
+    return isRecentCompletion(input.lastCompletedAt, input.now) ? "completed" : "idle";
   }
 
   if (input.agentStatus === "error") return "error";
@@ -73,6 +76,18 @@ export function settledPresence(input: {
   if (primary.status === "in_progress") return "working";
   if (primary.status === "blocked") return "waiting";
   return "assigned";
+}
+
+/** A brief presentation derived from the task's real completion timestamp. */
+export function isRecentCompletion(
+  completedAt: string | Date | null | undefined,
+  now = Date.now(),
+  durationMs = 5_000,
+): boolean {
+  if (!completedAt) return false;
+  const timestamp = completedAt instanceof Date ? completedAt.getTime() : Date.parse(completedAt);
+  const age = now - timestamp;
+  return Number.isFinite(timestamp) && age >= 0 && age <= durationMs;
 }
 
 /**

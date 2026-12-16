@@ -181,9 +181,6 @@ export function OfficeShell({
           {t("app.name")}
         </p>
         <h1 className="min-w-0 truncate text-sm font-semibold text-[var(--nx-text)]">{placeName}</h1>
-        <span className="rounded-full border border-[var(--nx-warning-border)] bg-[var(--nx-warning-muted)] px-2 py-0.5 text-[0.625rem] font-semibold text-[var(--nx-text)]">
-          {t("settings.demo")}
-        </span>
         <p className="hidden min-w-0 flex-1 truncate text-[0.6875rem] text-[var(--nx-text-muted)] lg:block">
           {t("office.pose")}
         </p>

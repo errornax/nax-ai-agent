@@ -70,6 +70,10 @@ export interface OfficeEmployee {
   presence: "idle" | "assigned" | "moving" | "working" | "waiting" | "completed" | "error";
   /** Whether the stored task puts the employee at the workstation. */
   atWork: boolean;
+  /** Most recent successful task completion, from the persisted task row. */
+  lastCompletedAt: string | null;
+  /** Sanitized failure result for the selected failed task, when present. */
+  failureDetail: string | null;
   homeX: number;
   homeZ: number;
   workX: number;
@@ -94,6 +98,8 @@ export interface OfficeTask {
   assigneeId: string | null;
   assigneeName: string | null;
   createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
 }
 
 /**
